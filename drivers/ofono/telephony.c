@@ -1860,6 +1860,12 @@ static void modems_changed_cb(gpointer user_data)
 				continue;
 			}
 
+			/* Another modem takes this slot, as when a modem with a lower
+			 * path turns up late: the service has to forget the slot's old
+			 * one, or it never sets the new one up (switches it on). */
+			if (od->modem)
+				telephony_service_availability_changed_notify(od->service, od->sim_id, false);
+
 			sim_data_detach(od);
 		}
 		else {
@@ -1882,6 +1888,19 @@ static void modems_changed_cb(gpointer user_data)
 	}
 
 	telephony_service_sim_count_changed_notify(data->service, (int) data->sims->len);
+
+	/* A modem that moved to another slot is powered already and won't
+	 * report Powered again: it is available in its new slot right away.
+	 * Only now, as the service ignores slots it doesn't count yet. */
+	for (n = 0; n < (int) data->sims->len; n++) {
+		od = g_ptr_array_index(data->sims, n);
+
+		if (od->initializing && od->modem && ofono_modem_get_powered(od->modem)) {
+			od->initializing = false;
+			telephony_service_availability_changed_notify(od->service, od->sim_id, true);
+			telephony_service_power_status_notify(od->service, od->sim_id, true);
+		}
+	}
 
 	for (n = 0; n < (int) data->sims->len; n++)
 		notify_sim_info(g_ptr_array_index(data->sims, n));
