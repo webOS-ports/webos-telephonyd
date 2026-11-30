@@ -34,16 +34,6 @@ struct ofono_ims_bearer_info {
 	void *prop_changed_data;
 };
 
-static enum ofono_ims_bearer parse_bearer(const gchar *bearer)
-{
-	if (g_str_equal(bearer, "wifi"))
-		return OFONO_IMS_BEARER_WIFI;
-	if (g_str_equal(bearer, "cellular"))
-		return OFONO_IMS_BEARER_CELLULAR;
-
-	return OFONO_IMS_BEARER_NONE;
-}
-
 /* One of the names telephonyd reports, "" for one it does not know */
 static const char* parse_wfc_preference(const gchar *preference)
 {
@@ -66,7 +56,7 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		return;
 
 	if (g_str_equal(name, "Bearer")) {
-		info->bearer = parse_bearer(g_variant_get_string(value, NULL));
+		info->bearer = ofono_ims_bearer_parse(g_variant_get_string(value, NULL));
 		g_message("[IMS:%s] Bearer is now \"%s\"", info->path, ofono_ims_bearer_to_string(info->bearer));
 	}
 	else if (g_str_equal(name, "WfcPreference")) {
@@ -170,9 +160,10 @@ void ofono_ims_fill_network_status(struct ofono_ims *ims, struct ofono_ims_beare
 	status->ims_sms_capable = ofono_ims_get_sms_capable(ims);
 	status->volte = ofono_ims_voice_available(ims);
 
-	/* The extension's bearer outlives a registration ofono already dropped,
-	 * and means nothing without one */
-	if (status->ims_registered)
+	/* ofono's own, where its driver knows it. The extension's bearer
+	 * outlives a registration ofono already dropped, and means nothing
+	 * without one */
+	if (status->ims_registered && !ofono_ims_get_bearer(ims, &bearer))
 		bearer = ofono_ims_bearer_get(info);
 	status->ims_bearer = ofono_ims_bearer_to_string(bearer);
 	status->vowifi = status->volte && bearer == OFONO_IMS_BEARER_WIFI;
