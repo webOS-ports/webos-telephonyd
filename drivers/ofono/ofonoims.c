@@ -30,13 +30,35 @@ struct ofono_ims {
 	bool registered;
 	bool voice_capable;
 	bool sms_capable;
+	bool bearer_known;
+	enum ofono_ims_bearer bearer;
 	ofono_property_changed_cb prop_changed_cb;
 	void *prop_changed_data;
 };
 
+enum ofono_ims_bearer ofono_ims_bearer_parse(const gchar *name)
+{
+	if (g_str_equal(name, "wifi"))
+		return OFONO_IMS_BEARER_WIFI;
+	if (g_str_equal(name, "cellular"))
+		return OFONO_IMS_BEARER_CELLULAR;
+
+	return OFONO_IMS_BEARER_NONE;
+}
+
 static void update_property(const gchar *name, GVariant *value, void *user_data)
 {
 	struct ofono_ims *ims = user_data;
+
+	if (g_str_equal(name, "Bearer") && g_variant_classify(value) == G_VARIANT_CLASS_STRING) {
+		ims->bearer_known = true;
+		ims->bearer = ofono_ims_bearer_parse(g_variant_get_string(value, NULL));
+		g_message("[IMS:%s] Bearer is now \"%s\"", ims->path, g_variant_get_string(value, NULL));
+
+		if (ims->prop_changed_cb)
+			ims->prop_changed_cb(name, ims->prop_changed_data);
+		return;
+	}
 
 	if (g_variant_classify(value) != G_VARIANT_CLASS_BOOLEAN)
 		return;
@@ -126,6 +148,15 @@ bool ofono_ims_get_voice_capable(struct ofono_ims *ims)
 bool ofono_ims_get_sms_capable(struct ofono_ims *ims)
 {
 	return ims && ims->sms_capable;
+}
+
+bool ofono_ims_get_bearer(struct ofono_ims *ims, enum ofono_ims_bearer *bearer)
+{
+	if (!ims || !ims->bearer_known)
+		return false;
+
+	*bearer = ims->bearer;
+	return true;
 }
 
 bool ofono_ims_voice_available(struct ofono_ims *ims)
