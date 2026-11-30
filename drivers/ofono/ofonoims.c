@@ -32,6 +32,8 @@ struct ofono_ims {
 	bool sms_capable;
 	bool bearer_known;
 	enum ofono_ims_bearer bearer;
+	/* NULL until ofono reported one */
+	const char *wfc_preference;
 	ofono_property_changed_cb prop_changed_cb;
 	void *prop_changed_data;
 };
@@ -46,9 +48,31 @@ enum ofono_ims_bearer ofono_ims_bearer_parse(const gchar *name)
 	return OFONO_IMS_BEARER_NONE;
 }
 
+const char* ofono_ims_wfc_preference_parse(const gchar *name)
+{
+	static const char *const known[] = { "wifi", "cellular", "wifi-only" };
+	unsigned int i;
+
+	for (i = 0; i < G_N_ELEMENTS(known); i++) {
+		if (g_str_equal(name, known[i]))
+			return known[i];
+	}
+
+	return "";
+}
+
 static void update_property(const gchar *name, GVariant *value, void *user_data)
 {
 	struct ofono_ims *ims = user_data;
+
+	if (g_str_equal(name, "WfcPreference") && g_variant_classify(value) == G_VARIANT_CLASS_STRING) {
+		ims->wfc_preference = ofono_ims_wfc_preference_parse(g_variant_get_string(value, NULL));
+		g_message("[IMS:%s] WfcPreference is now \"%s\"", ims->path, ims->wfc_preference);
+
+		if (ims->prop_changed_cb)
+			ims->prop_changed_cb(name, ims->prop_changed_data);
+		return;
+	}
 
 	if (g_str_equal(name, "Bearer") && g_variant_classify(value) == G_VARIANT_CLASS_STRING) {
 		ims->bearer_known = true;
@@ -157,6 +181,11 @@ bool ofono_ims_get_bearer(struct ofono_ims *ims, enum ofono_ims_bearer *bearer)
 
 	*bearer = ims->bearer;
 	return true;
+}
+
+const char* ofono_ims_get_wfc_preference(struct ofono_ims *ims)
+{
+	return ims ? ims->wfc_preference : NULL;
 }
 
 bool ofono_ims_voice_available(struct ofono_ims *ims)
