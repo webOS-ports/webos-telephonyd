@@ -59,6 +59,8 @@ static struct {
 	const gchar *bearer;
 	/* ofono's Bearer, NULL for a driver that does not report one */
 	const gchar *ims_bearer;
+	/* ofono's WfcPreference, likewise */
+	const gchar *ims_wfc;
 	/* NULL: an extension from before WfcPreference */
 	const gchar *wfc_preference;
 } fake;
@@ -88,6 +90,8 @@ static void fake_method_call(GDBusConnection *conn, const gchar *sender, const g
 		g_variant_builder_add(&props, "{sv}", "SmsCapable", g_variant_new_boolean(TRUE));
 		if (fake.ims_bearer)
 			g_variant_builder_add(&props, "{sv}", "Bearer", g_variant_new_string(fake.ims_bearer));
+		if (fake.ims_wfc)
+			g_variant_builder_add(&props, "{sv}", "WfcPreference", g_variant_new_string(fake.ims_wfc));
 	}
 	else {
 		g_variant_builder_add(&props, "{sv}", "Bearer", g_variant_new_string(fake.bearer));
@@ -175,7 +179,7 @@ static void create_modem(struct modem *modem)
 	g_assert_nonnull(modem->info);
 	ofono_ims_bearer_register_prop_changed_handler(modem->info, bearer_changed_cb, &seen);
 
-	wait_for_changes(fake.ims_bearer ? 4 : 3, 1);
+	wait_for_changes(3 + (fake.ims_bearer ? 1 : 0) + (fake.ims_wfc ? 1 : 0), 1);
 	g_assert_cmpstr(seen.last, ==, "Bearer");
 }
 
@@ -193,6 +197,7 @@ static void free_modem(struct modem *modem)
 	g_free(seen.last);
 	seen.last = NULL;
 	fake.ims_bearer = NULL;
+	fake.ims_wfc = NULL;
 }
 
 static void test_over_wifi(void)
@@ -511,6 +516,80 @@ static void test_no_ofono_bearer(void)
 	free_modem(&modem);
 }
 
+/* ofono's own WfcPreference, from an extension that gives it to ofono-binder */
+static void test_ofono_wfc_preference(void)
+{
+	struct modem modem;
+
+	fake.registered = TRUE;
+	fake.voice_capable = TRUE;
+	fake.bearer = "";
+	fake.ims_wfc = "wifi-only";
+	create_modem(&modem);
+	ofono_ims_bearer_free(modem.info);
+	modem.info = NULL;
+
+	g_assert_cmpstr(ofono_ims_get_wfc_preference(modem.ims), ==, "wifi-only");
+	fill(&modem);
+	g_assert_cmpstr(modem.status.ims_wfc_preference, ==, "wifi-only");
+
+	fake_change(IMS_IFACE, "WfcPreference", g_variant_new_string("cellular"));
+	wait_for_changes(5, 1);
+	fill(&modem);
+	g_assert_cmpstr(modem.status.ims_wfc_preference, ==, "cellular");
+
+	/* A setting: it holds without a registration */
+	fake_change(IMS_IFACE, "Registered", g_variant_new_boolean(FALSE));
+	wait_for_changes(6, 1);
+	fill(&modem);
+	g_assert_cmpstr(modem.status.ims_wfc_preference, ==, "cellular");
+
+	/* "unknown", and a name telephonyd does not know, are "" */
+	fake_change(IMS_IFACE, "WfcPreference", g_variant_new_string("unknown"));
+	wait_for_changes(7, 1);
+	g_assert_cmpstr(ofono_ims_get_wfc_preference(modem.ims), ==, "");
+	fake_change(IMS_IFACE, "WfcPreference", g_variant_new_string("wifi-sometimes"));
+	wait_for_changes(8, 1);
+	g_assert_cmpstr(ofono_ims_get_wfc_preference(modem.ims), ==, "");
+
+	/* Of the wrong type it is not ofono's WfcPreference */
+	fake_change(IMS_IFACE, "WfcPreference", g_variant_new_boolean(TRUE));
+	spin();
+	g_assert_cmpint(seen.ims_changes, ==, 8);
+
+	free_modem(&modem);
+}
+
+/* Where ofono has a WfcPreference it wins over the extension's */
+static void test_ofono_wfc_preference_wins(void)
+{
+	struct modem modem;
+
+	fake.registered = TRUE;
+	fake.voice_capable = TRUE;
+	fake.bearer = "wifi";
+	fake.wfc_preference = "cellular";
+	fake.ims_wfc = "wifi";
+	/* The extension's interface sends two properties */
+	memset(&seen, 0, sizeof(seen));
+	memset(&modem, 0, sizeof(modem));
+	modem.ims = ofono_ims_create(MODEM_PATH);
+	ofono_ims_register_prop_changed_handler(modem.ims, ims_changed_cb, &seen);
+	modem.info = ofono_ims_bearer_create(MODEM_PATH);
+	ofono_ims_bearer_register_prop_changed_handler(modem.info, bearer_changed_cb, &seen);
+	wait_for_changes(4, 2);
+
+	g_assert_cmpstr(ofono_ims_bearer_get_wfc_preference(modem.info), ==, "cellular");
+	fill(&modem);
+	g_assert_cmpstr(modem.status.ims_wfc_preference, ==, "wifi");
+
+	free_modem(&modem);
+	fake.wfc_preference = NULL;
+
+	/* Without one from ofono there is none to get */
+	g_assert_null(ofono_ims_get_wfc_preference(NULL));
+}
+
 static void test_without_ims(void)
 {
 	struct telephony_network_status status;
@@ -587,6 +666,8 @@ int main(int argc, char **argv)
 	g_test_add_func("/ofonoimsbearer/ofono-bearer", test_ofono_bearer);
 	g_test_add_func("/ofonoimsbearer/ofono-bearer-wins", test_ofono_bearer_wins);
 	g_test_add_func("/ofonoimsbearer/no-ofono-bearer", test_no_ofono_bearer);
+	g_test_add_func("/ofonoimsbearer/ofono-wfc-preference", test_ofono_wfc_preference);
+	g_test_add_func("/ofonoimsbearer/ofono-wfc-preference-wins", test_ofono_wfc_preference_wins);
 	g_test_add_func("/ofonoimsbearer/to-string", test_to_string);
 
 	ret = g_test_run();

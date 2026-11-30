@@ -41,6 +41,10 @@ enum ofono_ims_bearer {
 /* "wifi" and "cellular"; anything else is none of the two */
 enum ofono_ims_bearer ofono_ims_bearer_parse(const gchar *name);
 
+/* A Wi-Fi calling preference as telephonyd reports it: "wifi", "cellular",
+ * "wifi-only", or "" for one it does not know */
+const char* ofono_ims_wfc_preference_parse(const gchar *name);
+
 struct ofono_ims;
 
 struct ofono_ims* ofono_ims_create(const gchar *path);
@@ -55,6 +59,10 @@ bool ofono_ims_get_sms_capable(struct ofono_ims *ims);
 
 /* False while ofono has no Bearer, as with a driver that does not know it */
 bool ofono_ims_get_bearer(struct ofono_ims *ims, enum ofono_ims_bearer *bearer);
+
+/* ofono's WfcPreference as ofono_ims_wfc_preference_parse() makes it; NULL
+ * while ofono has none */
+const char* ofono_ims_get_wfc_preference(struct ofono_ims *ims);
 
 /* Registered with IMS and able to carry voice; false without IMS. */
 bool ofono_ims_voice_available(struct ofono_ims *ims);
