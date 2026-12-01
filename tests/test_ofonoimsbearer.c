@@ -21,7 +21,8 @@
  * bus, and the VoLTE and VoWiFi that telephonyd makes of it.
  *
  * The fake implements on /ril_0 org.ofono.IpMultimediaSystem as ofono's
- * src/ims.c does, with Bearer where its driver reports one, and
+ * src/ims.c does, with RegistrationTechnology ("unknown", "cellular" or
+ * "iwlan", as Sailfish OS's oFono names it) where its driver reports one, and
  * org.ofono.mtk.IpMultimediaSystem as older builds of the MediaTek
  * ofono-binder extension do: GetProperties with Bearer, "wifi",
  * "cellular" or "", and PropertyChanged for each change.
@@ -57,7 +58,7 @@ static struct {
 	gboolean registered;
 	gboolean voice_capable;
 	const gchar *bearer;
-	/* ofono's Bearer, NULL for a driver that does not report one */
+	/* ofono's RegistrationTechnology, NULL for a driver that does not report one */
 	const gchar *ims_bearer;
 	/* ofono's WfcPreference, likewise */
 	const gchar *ims_wfc;
@@ -89,7 +90,8 @@ static void fake_method_call(GDBusConnection *conn, const gchar *sender, const g
 		g_variant_builder_add(&props, "{sv}", "VoiceCapable", g_variant_new_boolean(fake.voice_capable));
 		g_variant_builder_add(&props, "{sv}", "SmsCapable", g_variant_new_boolean(TRUE));
 		if (fake.ims_bearer)
-			g_variant_builder_add(&props, "{sv}", "Bearer", g_variant_new_string(fake.ims_bearer));
+			g_variant_builder_add(&props, "{sv}", "RegistrationTechnology",
+								  g_variant_new_string(fake.ims_bearer));
 		if (fake.ims_wfc)
 			g_variant_builder_add(&props, "{sv}", "WfcPreference", g_variant_new_string(fake.ims_wfc));
 	}
@@ -427,7 +429,7 @@ static void test_without_extension(void)
 	free_modem(&modem);
 }
 
-/* ofono's own Bearer, from an extension that gives it to ofono-binder */
+/* ofono's own RegistrationTechnology, from an extension that gives it to ofono-binder */
 static void test_ofono_bearer(void)
 {
 	struct modem modem;
@@ -436,7 +438,7 @@ static void test_ofono_bearer(void)
 	fake.registered = TRUE;
 	fake.voice_capable = TRUE;
 	fake.bearer = "";
-	fake.ims_bearer = "wifi";
+	fake.ims_bearer = "iwlan";
 	create_modem(&modem);
 	ofono_ims_bearer_free(modem.info);
 	modem.info = NULL;
@@ -448,7 +450,7 @@ static void test_ofono_bearer(void)
 	g_assert_true(modem.status.vowifi);
 	g_assert_cmpstr(modem.status.ims_bearer, ==, "wifi");
 
-	fake_change(IMS_IFACE, "Bearer", g_variant_new_string("cellular"));
+	fake_change(IMS_IFACE, "RegistrationTechnology", g_variant_new_string("cellular"));
 	wait_for_changes(5, 1);
 	fill(&modem);
 	g_assert_true(modem.status.volte);
@@ -456,7 +458,7 @@ static void test_ofono_bearer(void)
 	g_assert_cmpstr(modem.status.ims_bearer, ==, "cellular");
 
 	/* Not registered, it means nothing */
-	fake_change(IMS_IFACE, "Bearer", g_variant_new_string("wifi"));
+	fake_change(IMS_IFACE, "RegistrationTechnology", g_variant_new_string("iwlan"));
 	fake_change(IMS_IFACE, "Registered", g_variant_new_boolean(FALSE));
 	wait_for_changes(7, 1);
 	fill(&modem);
@@ -466,7 +468,7 @@ static void test_ofono_bearer(void)
 	free_modem(&modem);
 }
 
-/* Where ofono has a Bearer it wins, "unknown" too */
+/* Where ofono has a RegistrationTechnology it wins, "unknown" too */
 static void test_ofono_bearer_wins(void)
 {
 	struct modem modem;
@@ -481,22 +483,29 @@ static void test_ofono_bearer_wins(void)
 	g_assert_false(modem.status.vowifi);
 	g_assert_cmpstr(modem.status.ims_bearer, ==, "cellular");
 
-	fake_change(IMS_IFACE, "Bearer", g_variant_new_string("unknown"));
+	fake_change(IMS_IFACE, "RegistrationTechnology", g_variant_new_string("unknown"));
 	wait_for_changes(5, 1);
 	fill(&modem);
 	g_assert_true(modem.status.volte);
 	g_assert_false(modem.status.vowifi);
 	g_assert_cmpstr(modem.status.ims_bearer, ==, "");
 
-	/* Of the wrong type it is not ofono's Bearer */
-	fake_change(IMS_IFACE, "Bearer", g_variant_new_boolean(TRUE));
+	/* Of the wrong type it is not ofono's RegistrationTechnology */
+	fake_change(IMS_IFACE, "RegistrationTechnology", g_variant_new_boolean(TRUE));
 	spin();
 	g_assert_cmpint(seen.ims_changes, ==, 5);
+
+	/* The name ofono had before it took Sailfish OS's: not read any more */
+	fake_change(IMS_IFACE, "Bearer", g_variant_new_string("wifi"));
+	spin();
+	g_assert_cmpint(seen.ims_changes, ==, 5);
+	fill(&modem);
+	g_assert_false(modem.status.vowifi);
 
 	free_modem(&modem);
 }
 
-/* Without ofono's Bearer there is none to get */
+/* Without ofono's RegistrationTechnology there is none to get */
 static void test_no_ofono_bearer(void)
 {
 	struct modem modem;

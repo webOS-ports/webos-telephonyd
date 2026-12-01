@@ -28,8 +28,9 @@
 /*
  * A modem's IMS registration, org.ofono.IpMultimediaSystem. Registered with
  * voice is what a status bar shows as VoLTE: voice calls can go over IMS.
- * Over what, LTE, NR or Wi-Fi, ofono says in Bearer where its driver knows
- * ("cellular", "wifi" or "unknown"); without it see ofonoimsbearer.h.
+ * Over what, LTE, NR or Wi-Fi, ofono says in RegistrationTechnology where
+ * its driver knows ("cellular", "iwlan" or "unknown", as in Sailfish OS's
+ * oFono); without it see ofonoimsbearer.h.
  */
 
 enum ofono_ims_bearer {
@@ -38,8 +39,13 @@ enum ofono_ims_bearer {
 	OFONO_IMS_BEARER_WIFI,
 };
 
-/* "wifi" and "cellular"; anything else is none of the two */
+/* The MediaTek extension's Bearer: "wifi" and "cellular"; anything else is
+ * none of the two */
 enum ofono_ims_bearer ofono_ims_bearer_parse(const gchar *name);
+
+/* ofono's RegistrationTechnology: "iwlan" is Wi-Fi, "cellular" is cellular;
+ * "unknown" and anything else is none of the two */
+enum ofono_ims_bearer ofono_ims_registration_technology_parse(const gchar *name);
 
 /* A Wi-Fi calling preference as telephonyd reports it: "wifi", "cellular",
  * "wifi-only", or "" for one it does not know */
@@ -57,7 +63,8 @@ bool ofono_ims_get_registered(struct ofono_ims *ims);
 bool ofono_ims_get_voice_capable(struct ofono_ims *ims);
 bool ofono_ims_get_sms_capable(struct ofono_ims *ims);
 
-/* False while ofono has no Bearer, as with a driver that does not know it */
+/* False while ofono has no RegistrationTechnology, as with a driver that
+ * does not know it */
 bool ofono_ims_get_bearer(struct ofono_ims *ims, enum ofono_ims_bearer *bearer);
 
 /* ofono's WfcPreference as ofono_ims_wfc_preference_parse() makes it; NULL
