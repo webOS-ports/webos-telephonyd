@@ -48,6 +48,16 @@ enum ofono_ims_bearer ofono_ims_bearer_parse(const gchar *name)
 	return OFONO_IMS_BEARER_NONE;
 }
 
+enum ofono_ims_bearer ofono_ims_registration_technology_parse(const gchar *name)
+{
+	if (g_str_equal(name, "iwlan"))
+		return OFONO_IMS_BEARER_WIFI;
+	if (g_str_equal(name, "cellular"))
+		return OFONO_IMS_BEARER_CELLULAR;
+
+	return OFONO_IMS_BEARER_NONE;
+}
+
 const char* ofono_ims_wfc_preference_parse(const gchar *name)
 {
 	static const char *const known[] = { "wifi", "cellular", "wifi-only" };
@@ -74,10 +84,11 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		return;
 	}
 
-	if (g_str_equal(name, "Bearer") && g_variant_classify(value) == G_VARIANT_CLASS_STRING) {
+	if (g_str_equal(name, "RegistrationTechnology") && g_variant_classify(value) == G_VARIANT_CLASS_STRING) {
 		ims->bearer_known = true;
-		ims->bearer = ofono_ims_bearer_parse(g_variant_get_string(value, NULL));
-		g_message("[IMS:%s] Bearer is now \"%s\"", ims->path, g_variant_get_string(value, NULL));
+		ims->bearer = ofono_ims_registration_technology_parse(g_variant_get_string(value, NULL));
+		g_message("[IMS:%s] RegistrationTechnology is now \"%s\"", ims->path,
+				  g_variant_get_string(value, NULL));
 
 		if (ims->prop_changed_cb)
 			ims->prop_changed_cb(name, ims->prop_changed_data);

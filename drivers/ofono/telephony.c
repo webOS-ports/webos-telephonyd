@@ -727,6 +727,7 @@ static void ims_prop_changed_cb(const gchar *name, void *data)
 	/* Without NetworkRegistration too: IMS over Wi-Fi needs no cellular */
 	if (g_str_equal(name, "Registered") || g_str_equal(name, "VoiceCapable") ||
 		g_str_equal(name, "SmsCapable") || g_str_equal(name, "Bearer") ||
+		g_str_equal(name, "RegistrationTechnology") ||
 		g_str_equal(name, "WfcPreference"))
 		notify_network_status(data);
 }
