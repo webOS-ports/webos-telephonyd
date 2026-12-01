@@ -113,12 +113,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		ims->prop_changed_cb(name, ims->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(ip_multimedia_system, OfonoInterfaceIpMultimediaSystem, ofono_interface_ip_multimedia_system)
+OFONO_BASE_PROXY_SET_PROPERTY(ip_multimedia_system, OfonoInterfaceIpMultimediaSystem, ofono_interface_ip_multimedia_system)
+
 static struct ofono_base_funcs ims_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_ip_multimedia_system_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_ip_multimedia_system_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_ip_multimedia_system_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_ip_multimedia_system_call_get_properties_finish,
+	.set_property = ip_multimedia_system_set_property,
+	.set_property_finish = ip_multimedia_system_set_property_finish,
+	.get_properties = ip_multimedia_system_get_properties,
+	.get_properties_finish = ip_multimedia_system_get_properties_finish,
 	.get_properties_sync = NULL,
 };
 

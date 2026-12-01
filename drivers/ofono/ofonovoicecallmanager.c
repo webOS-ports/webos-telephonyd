@@ -90,12 +90,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		vm->prop_changed_cb(name, vm->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(voice_call_manager, OfonoInterfaceVoiceCallManager, ofono_interface_voice_call_manager)
+OFONO_BASE_PROXY_SET_PROPERTY(voice_call_manager, OfonoInterfaceVoiceCallManager, ofono_interface_voice_call_manager)
+
 struct ofono_base_funcs vm_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_voice_call_manager_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_voice_call_manager_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_voice_call_manager_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_voice_call_manager_call_get_properties_finish
+	.set_property = voice_call_manager_set_property,
+	.set_property_finish = voice_call_manager_set_property_finish,
+	.get_properties = voice_call_manager_get_properties,
+	.get_properties_finish = voice_call_manager_get_properties_finish
 };
 
 static void call_added_cb(OfonoInterfaceVoiceCallManager *source, const gchar *path,

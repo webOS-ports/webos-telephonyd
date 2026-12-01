@@ -58,12 +58,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 	}
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(radio_settings, OfonoInterfaceRadioSettings, ofono_interface_radio_settings)
+OFONO_BASE_PROXY_SET_PROPERTY(radio_settings, OfonoInterfaceRadioSettings, ofono_interface_radio_settings)
+
 struct ofono_base_funcs ras_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_radio_settings_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_radio_settings_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_radio_settings_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_radio_settings_call_get_properties_finish,
+	.set_property = radio_settings_set_property,
+	.set_property_finish = radio_settings_set_property_finish,
+	.get_properties = radio_settings_get_properties,
+	.get_properties_finish = radio_settings_get_properties_finish,
 	.get_properties_sync = NULL,
 };
 

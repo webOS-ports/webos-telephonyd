@@ -57,12 +57,14 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 }
 
 /* The interface has no SetProperty: nothing on it is ours to change */
+OFONO_BASE_PROXY_GET_PROPERTIES(mtk_ip_multimedia_system, OfonoInterfaceMtkIpMultimediaSystem, ofono_interface_mtk_ip_multimedia_system)
+
 static struct ofono_base_funcs ims_bearer_base_funcs = {
 	.update_property = update_property,
 	.set_property = NULL,
 	.set_property_finish = NULL,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_mtk_ip_multimedia_system_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_mtk_ip_multimedia_system_call_get_properties_finish,
+	.get_properties = mtk_ip_multimedia_system_get_properties,
+	.get_properties_finish = mtk_ip_multimedia_system_get_properties_finish,
 	.get_properties_sync = NULL,
 };
 

@@ -119,12 +119,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		netreg->prop_changed_cb(name, netreg->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(network_registration, OfonoInterfaceNetworkRegistration, ofono_interface_network_registration)
+OFONO_BASE_PROXY_SET_PROPERTY(network_registration, OfonoInterfaceNetworkRegistration, ofono_interface_network_registration)
+
 struct ofono_base_funcs netreg_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_network_registration_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_network_registration_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_network_registration_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_network_registration_call_get_properties_finish
+	.set_property = network_registration_set_property,
+	.set_property_finish = network_registration_set_property_finish,
+	.get_properties = network_registration_get_properties,
+	.get_properties_finish = network_registration_get_properties_finish
 };
 
 struct ofono_network_registration* ofono_network_registration_create(const gchar *path)
