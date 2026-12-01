@@ -141,12 +141,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		modem->prop_changed_cb(name, modem->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(modem, OfonoInterfaceModem, ofono_interface_modem)
+OFONO_BASE_PROXY_SET_PROPERTY(modem, OfonoInterfaceModem, ofono_interface_modem)
+
 struct ofono_base_funcs modem_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_modem_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_modem_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_modem_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_modem_call_get_properties_finish
+	.set_property = modem_set_property,
+	.set_property_finish = modem_set_property_finish,
+	.get_properties = modem_get_properties,
+	.get_properties_finish = modem_get_properties_finish
 };
 
 struct ofono_modem* ofono_modem_create(const gchar *path)

@@ -66,12 +66,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		mm->prop_changed_cb(name, mm->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(message_manager, OfonoInterfaceMessageManager, ofono_interface_message_manager)
+OFONO_BASE_PROXY_SET_PROPERTY(message_manager, OfonoInterfaceMessageManager, ofono_interface_message_manager)
+
 struct ofono_base_funcs mm_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_message_manager_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_message_manager_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_message_manager_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_message_manager_call_get_properties_finish
+	.set_property = message_manager_set_property,
+	.set_property_finish = message_manager_set_property_finish,
+	.get_properties = message_manager_get_properties,
+	.get_properties_finish = message_manager_get_properties_finish
 };
 
 static void incoming_message_cb(OfonoInterfaceMessageManager *source, gchar *text, GVariant *properties, gpointer user_data)

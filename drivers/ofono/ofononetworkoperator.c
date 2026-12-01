@@ -101,13 +101,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 
 /* NOTE: We can't use async fetch of the operator properties here so setting all
  * other fields to NULL */
+OFONO_BASE_PROXY_GET_PROPERTIES_SYNC(network_operator, OfonoInterfaceNetworkOperator, ofono_interface_network_operator)
+
 struct ofono_base_funcs netop_base_funcs = {
 	.update_property = update_property,
 	.set_property = NULL,
 	.set_property_finish = NULL,
 	.get_properties = NULL,
 	.get_properties_finish = NULL,
-	.get_properties_sync = (ofono_base_get_properties_sync_fn) ofono_interface_network_operator_call_get_properties_sync,
+	.get_properties_sync = network_operator_get_properties_sync,
 };
 
 struct ofono_network_operator* ofono_network_operator_create(const char *path)

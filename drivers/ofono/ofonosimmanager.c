@@ -215,12 +215,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		sim->prop_changed_cb(name, sim->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(sim_manager, OfonoInterfaceSimManager, ofono_interface_sim_manager)
+OFONO_BASE_PROXY_SET_PROPERTY(sim_manager, OfonoInterfaceSimManager, ofono_interface_sim_manager)
+
 struct ofono_base_funcs sim_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_sim_manager_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_sim_manager_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_sim_manager_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_sim_manager_call_get_properties_finish
+	.set_property = sim_manager_set_property,
+	.set_property_finish = sim_manager_set_property_finish,
+	.get_properties = sim_manager_get_properties,
+	.get_properties_finish = sim_manager_get_properties_finish
 };
 
 struct ofono_sim_manager* ofono_sim_manager_create(const gchar *path)

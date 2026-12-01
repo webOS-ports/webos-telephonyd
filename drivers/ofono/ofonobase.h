@@ -41,9 +41,11 @@ typedef void (*ofono_base_cb)(void *data);
 typedef void (*ofono_base_result_cb)(struct ofono_error *error, void *data);
 typedef void (*ofono_property_changed_cb)(const gchar *name, void *data);
 
-/* The generated gdbus-codegen functions take their own proxy type as first
- * argument while these vtable slots take void*; initializers cast through
- * these typedefs, which modern compilers otherwise reject as incompatible. */
+/* The slots take the proxy as void*. The generated gdbus-codegen functions
+ * take their own proxy type, so they are not put in the slots directly:
+ * calling a function through a pointer of another type is undefined, however
+ * well it works on the ABIs we build for, and clang's -fsanitize=function
+ * reports every call. The macros below make typed wrappers that fit. */
 typedef gboolean (*ofono_base_set_property_finish_fn)(void *proxy, GAsyncResult *res,
 	GError **error);
 typedef void (*ofono_base_set_property_fn)(void *proxy, const gchar *arg_property,
@@ -55,6 +57,43 @@ typedef gboolean (*ofono_base_get_properties_finish_fn)(void *proxy,
 	GVariant **out_unnamed_arg0, GAsyncResult *res, GError **error);
 typedef gboolean (*ofono_base_get_properties_sync_fn)(void *proxy, GVariant **result,
 	GCancellable *cancellable, GError **error);
+
+/*
+ * Wrappers with the slots' types around a generated proxy's calls: for
+ * OFONO_BASE_PROXY_GET_PROPERTIES(radio_settings, OfonoInterfaceRadioSettings,
+ * ofono_interface_radio_settings) the slots take radio_settings_get_properties
+ * and radio_settings_get_properties_finish.
+ */
+#define OFONO_BASE_PROXY_GET_PROPERTIES(name, type, iface) \
+static void name##_get_properties(void *proxy, GCancellable *cancellable, \
+	GAsyncReadyCallback callback, gpointer user_data) \
+{ \
+	iface##_call_get_properties((type *) proxy, cancellable, callback, user_data); \
+} \
+static gboolean name##_get_properties_finish(void *proxy, GVariant **out_unnamed_arg0, \
+	GAsyncResult *res, GError **error) \
+{ \
+	return iface##_call_get_properties_finish((type *) proxy, out_unnamed_arg0, res, error); \
+}
+
+#define OFONO_BASE_PROXY_SET_PROPERTY(name, type, iface) \
+static void name##_set_property(void *proxy, const gchar *arg_property, GVariant *arg_value, \
+	GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data) \
+{ \
+	iface##_call_set_property((type *) proxy, arg_property, arg_value, cancellable, \
+		callback, user_data); \
+} \
+static gboolean name##_set_property_finish(void *proxy, GAsyncResult *res, GError **error) \
+{ \
+	return iface##_call_set_property_finish((type *) proxy, res, error); \
+}
+
+#define OFONO_BASE_PROXY_GET_PROPERTIES_SYNC(name, type, iface) \
+static gboolean name##_get_properties_sync(void *proxy, GVariant **result, \
+	GCancellable *cancellable, GError **error) \
+{ \
+	return iface##_call_get_properties_sync((type *) proxy, result, cancellable, error); \
+}
 
 struct ofono_base_funcs {
 	void (*update_property)(const gchar *name, GVariant *value, void *user_data);

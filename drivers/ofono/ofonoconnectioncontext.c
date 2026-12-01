@@ -138,12 +138,15 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		ctx->prop_changed_cb(name, ctx->prop_changed_data);
 }
 
+OFONO_BASE_PROXY_GET_PROPERTIES(connection_context, OfonoInterfaceConnectionContext, ofono_interface_connection_context)
+OFONO_BASE_PROXY_SET_PROPERTY(connection_context, OfonoInterfaceConnectionContext, ofono_interface_connection_context)
+
 struct ofono_base_funcs ctx_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_connection_context_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_connection_context_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_connection_context_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_connection_context_call_get_properties_finish
+	.set_property = connection_context_set_property,
+	.set_property_finish = connection_context_set_property_finish,
+	.get_properties = connection_context_get_properties,
+	.get_properties_finish = connection_context_get_properties_finish
 };
 
 struct ofono_connection_context* ofono_connection_context_create(const gchar *path)
