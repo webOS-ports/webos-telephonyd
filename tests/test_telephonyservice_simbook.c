@@ -410,10 +410,13 @@ static void assert_success(jvalue_ref reply)
 	g_assert_cmpint(int_at(reply, "simId"), ==, 0);
 }
 
+/* A failed request: code is the TELEPHONY_ERROR_*, which the reply gives plus
+ * one, as 0 is success for legacy clients */
 static void assert_error(jvalue_ref reply, int code, const char *text)
 {
 	g_assert_false(bool_at(reply, "returnValue"));
-	g_assert_cmpint(int_at(reply, "errorCode"), ==, code);
+	g_assert_cmpint(int_at(reply, "errorCode"), !=, 0);
+	g_assert_cmpint(int_at(reply, "errorCode"), ==, code + 1);
 	assert_string_at(reply, "errorText", text);
 }
 
