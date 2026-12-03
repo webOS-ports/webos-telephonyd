@@ -74,6 +74,13 @@ bool _service_internal_send_sms_from_db_cb(LSHandle *handle, LSMessage *message,
 bool _service_airplane_mode_set_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_airplane_mode_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 
+bool _service_simbook_status_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_simbook_capacity_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_simbook_entry_max_length_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_simbook_read_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_simbook_write_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_simbook_delete_cb(LSHandle *handle, LSMessage *message, void *user_data);
+
 static LSMethod _telephony_service_methods[]  = {
 	{ "subscribe", _service_subscribe_cb },
 	{ "isTelephonyReady", _service_is_telephony_ready_cb },
@@ -119,6 +126,12 @@ static LSMethod _telephony_service_methods[]  = {
 	{ "stkSelectItem", _service_stk_select_item_cb, LUNA_METHOD_FLAGS_NONE },
 	{ "stkAgentRequest", _service_stk_agent_request_cb, LUNA_METHOD_FLAGS_NONE },
 	{ "stkRespond", _service_stk_respond_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "simbookStatusQuery", _service_simbook_status_query_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "simbookCapacityQuery", _service_simbook_capacity_query_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "simbookEntryMaxLengthQuery", _service_simbook_entry_max_length_query_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "simbookRead", _service_simbook_read_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "simbookWrite", _service_simbook_write_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "simbookDelete", _service_simbook_delete_cb, LUNA_METHOD_FLAGS_NONE },
 	{ 0, 0 }
 };
 

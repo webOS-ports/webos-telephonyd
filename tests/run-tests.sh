@@ -83,6 +83,8 @@ run_test test_ofonoims "$STUBS" "$TESTS_DIR/test_ofonoims.c" "$TOP_DIR/drivers/o
 run_test test_ofonoimsbearer "$STUBS" "$TESTS_DIR/test_ofonoimsbearer.c" "$TOP_DIR/drivers/ofono/ofonoimsbearer.c" \
 	"$TOP_DIR/drivers/ofono/ofonoims.c" "$TOP_DIR/drivers/ofono/ofonobase.c" "$BUILD_DIR/ofono-interface.c"
 run_test test_ofonocellinfo "$STUBS" "$TESTS_DIR/test_ofonocellinfo.c" "$TOP_DIR/drivers/ofono/ofonocellinfo.c"
+run_test test_ofonophonebook "$STUBS" "$TESTS_DIR/test_ofonophonebook.c" "$TOP_DIR/drivers/ofono/ofonophonebook.c" \
+	"$BUILD_DIR/ofono-interface.c"
 # The WAN driver following the data SIM across a fake ofono's modems.
 run_test test_ofonowan "$STUBS" "$TESTS_DIR/test_ofonowan.c" "$TOP_DIR/drivers/ofono/wan.c" \
 	"$TOP_DIR/drivers/ofono/ofonobase.c" "$TOP_DIR/drivers/ofono/ofonomanager.c" \
@@ -123,6 +125,16 @@ if $PC --exists pbnjson_c luna-service2 2>/dev/null; then
 		"$TOP_DIR/src/stkjson.c" "$TOP_DIR/src/stkcore.c" "$TOP_DIR/src/luna_service_utils.c"
 else
 	echo "SKIP: test_telephonyservice_stk (no pbnjson_c / luna-service2 headers)"
+fi
+
+# The SIM phonebook luna methods, the same way
+if $PC --exists pbnjson_c luna-service2 2>/dev/null; then
+	EXTRA_LIBS="$($PC --libs pbnjson_c)" \
+	run_test test_telephonyservice_simbook "$($PC --cflags pbnjson_c luna-service2)" \
+		"$TESTS_DIR/test_telephonyservice_simbook.c" "$TOP_DIR/src/telephonyservice_simbook.c" \
+		"$TOP_DIR/src/luna_service_utils.c"
+else
+	echo "SKIP: test_telephonyservice_simbook (no pbnjson_c / luna-service2 headers)"
 fi
 
 # networkStatusQuery for clients without a simId, through the real service

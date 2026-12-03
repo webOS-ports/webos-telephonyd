@@ -91,7 +91,19 @@
         "com.webos.service.telephony/stkGetMainMenu",
         "com.webos.service.telephony/stkSelectItem",
         "com.webos.service.telephony/stkAgentRequest",
-        "com.webos.service.telephony/stkRespond"
+        "com.webos.service.telephony/stkRespond",
+        "com.palm.telephony/simbookStatusQuery",
+        "com.palm.telephony/simbookCapacityQuery",
+        "com.palm.telephony/simbookEntryMaxLengthQuery",
+        "com.palm.telephony/simbookRead",
+        "com.palm.telephony/simbookWrite",
+        "com.palm.telephony/simbookDelete",
+        "com.webos.service.telephony/simbookStatusQuery",
+        "com.webos.service.telephony/simbookCapacityQuery",
+        "com.webos.service.telephony/simbookEntryMaxLengthQuery",
+        "com.webos.service.telephony/simbookRead",
+        "com.webos.service.telephony/simbookWrite",
+        "com.webos.service.telephony/simbookDelete"
     ],
     "telephony.query": [
         "com.palm.wan/getStatus",

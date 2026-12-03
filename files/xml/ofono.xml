@@ -135,6 +135,29 @@
 		</signal>
 	</interface>
 
+	<!-- The SIM's own phonebook: the records of "SM", each with its index -->
+	<interface name="org.ofono.Phonebook">
+		<method name="GetProperties">
+			<arg type="a{sv}" direction="out"/>
+		</method>
+		<method name="GetEntries">
+			<arg type="aa{sv}" direction="out"/>
+		</method>
+		<method name="AddEntry">
+			<arg type="s" name="name" direction="in"/>
+			<arg type="s" name="number" direction="in"/>
+			<arg type="u" name="index" direction="out"/>
+		</method>
+		<method name="UpdateEntry">
+			<arg type="u" name="index" direction="in"/>
+			<arg type="s" name="name" direction="in"/>
+			<arg type="s" name="number" direction="in"/>
+		</method>
+		<method name="DeleteEntry">
+			<arg type="u" name="index" direction="in"/>
+		</method>
+	</interface>
+
 	<interface name="org.ofono.ConnectionManager">
 		<method name="GetProperties">
 			<arg type="a{sv}" direction="out"/>

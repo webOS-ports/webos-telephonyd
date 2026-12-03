@@ -153,6 +153,12 @@ if(WITH_TESTS)
     target_link_libraries(test_ofonocellinfo ${GLIB2_LDFLAGS} ${GIO2_LDFLAGS} ${GOBJECT2_LDFLAGS})
     add_test(NAME ofonocellinfo COMMAND test_ofonocellinfo)
 
+    add_executable(test_ofonophonebook tests/test_ofonophonebook.c drivers/ofono/ofonophonebook.c
+                   ${GDBUS_IF_DIR}/ofono-interface.c)
+    target_include_directories(test_ofonophonebook PRIVATE drivers/ofono)
+    target_link_libraries(test_ofonophonebook ${GLIB2_LDFLAGS} ${GIO2_LDFLAGS} ${GOBJECT2_LDFLAGS})
+    add_test(NAME ofonophonebook COMMAND test_ofonophonebook)
+
     add_executable(test_stkjson tests/test_stkjson.c src/stkjson.c src/stkcore.c)
     target_link_libraries(test_stkjson ${GLIB2_LDFLAGS} ${PBNJSON_C_LDFLAGS})
     add_test(NAME stkjson COMMAND test_stkjson)
@@ -161,6 +167,11 @@ if(WITH_TESTS)
                    src/stkjson.c src/stkcore.c src/luna_service_utils.c)
     target_link_libraries(test_telephonyservice_stk ${GLIB2_LDFLAGS} ${PBNJSON_C_LDFLAGS})
     add_test(NAME telephonyservice_stk COMMAND test_telephonyservice_stk)
+
+    add_executable(test_telephonyservice_simbook tests/test_telephonyservice_simbook.c
+                   src/telephonyservice_simbook.c src/luna_service_utils.c)
+    target_link_libraries(test_telephonyservice_simbook ${GLIB2_LDFLAGS} ${PBNJSON_C_LDFLAGS})
+    add_test(NAME telephonyservice_simbook COMMAND test_telephonyservice_simbook)
 
     add_executable(test_smsdelivery tests/test_smsdelivery.c src/smsdelivery.c)
     target_link_libraries(test_smsdelivery ${GLIB2_LDFLAGS})
