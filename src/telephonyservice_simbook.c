@@ -22,8 +22,18 @@
  * step with the Contacts app's. Only the ADN phonebook ("type": "adn", or
  * no type) is there.
  *
- * Every reply has "errorCode", 0 or a TELEPHONY_ERROR_*, and "errorText".
+ * Every reply has "errorCode" and "errorText". Legacy clients take errorCode 0
+ * for success, and TELEPHONY_ERROR_NOT_IMPLEMENTED is 0, so a failed request's
+ * errorCode is its TELEPHONY_ERROR_* plus one:
+ *
+ *   1 not supported (only "adn" is there)   5 busy
+ *   2 internal error                        6 failed
+ *   3 invalid argument                      7 no entry at that index
+ *   4 not available (no SIM phonebook)      8 no free record
  */
+
+/* The errorCode of a failed request with that error */
+#define SIMBOOK_ERROR_CODE(error) ((error) + 1)
 
 #include <string.h>
 
@@ -65,13 +75,13 @@ static const char* simbook_error_text(int code)
 static jvalue_ref reply_new(const struct luna_service_req_data *req_data, const struct telephony_error *error)
 {
 	jvalue_ref reply_obj = jobject_create();
-	int code = error ? error->code : 0;
 
 	jobject_put(reply_obj, J_CSTR_TO_JVAL("returnValue"), jboolean_create(error == NULL));
 	telephony_service_add_sim_id(reply_obj, req_data->sim_id);
-	jobject_put(reply_obj, J_CSTR_TO_JVAL("errorCode"), jnumber_create_i32(code));
+	jobject_put(reply_obj, J_CSTR_TO_JVAL("errorCode"),
+				jnumber_create_i32(error ? SIMBOOK_ERROR_CODE(error->code) : 0));
 	jobject_put(reply_obj, J_CSTR_TO_JVAL("errorText"),
-				jstring_create(error ? simbook_error_text(code) : "success"));
+				jstring_create(error ? simbook_error_text(error->code) : "success"));
 
 	if (req_data->subscribed)
 		jobject_put(reply_obj, J_CSTR_TO_JVAL("subscribed"), jboolean_create(true));
