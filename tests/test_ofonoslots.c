@@ -27,8 +27,9 @@
  * set up. The driver has to tell the service that a slot lost its modem
  * before it reports the new one, so that the service sets the new one up.
  *
- * The fake's modems are powered and offline and have no other interfaces.
- * It runs on a thread of its own, as ofono is a process of its own.
+ * The fake's modems are powered and offline and have no other interfaces
+ * but, where a test gives it one, the SIM phonebook. It runs on a thread of
+ * its own, as ofono is a process of its own.
  *
  * The luna side (telephonyservice.c) is replaced by the functions the
  * driver calls on it. Availability is recorded, and handled the way
@@ -59,6 +60,15 @@ static const gchar fake_ofono_xml[] =
 	"    <method name='SetProperty'><arg type='s' direction='in'/><arg type='v' direction='in'/></method>"
 	"    <signal name='PropertyChanged'><arg type='s'/><arg type='v'/></signal>"
 	"  </interface>"
+	"  <interface name='org.ofono.Phonebook'>"
+	"    <method name='GetProperties'><arg type='a{sv}' direction='out'/></method>"
+	"    <method name='GetEntries'><arg type='aa{sv}' direction='out'/></method>"
+	"    <method name='AddEntry'><arg type='s' direction='in'/><arg type='s' direction='in'/>"
+	"      <arg type='u' direction='out'/></method>"
+	"    <method name='UpdateEntry'><arg type='u' direction='in'/><arg type='s' direction='in'/>"
+	"      <arg type='s' direction='in'/></method>"
+	"    <method name='DeleteEntry'><arg type='u' direction='in'/></method>"
+	"  </interface>"
 	"</node>";
 
 #define N_MODEMS 2
@@ -74,6 +84,9 @@ struct fake_ofono {
 
 	gboolean listed[N_MODEMS];	/* in GetModems */
 	gboolean online[N_MODEMS];	/* set through SetProperty */
+	gboolean phonebook[N_MODEMS];	/* has org.ofono.Phonebook */
+	/* the phonebook's last write: "method index name number" */
+	gchar *last_write;
 };
 
 static struct fake_ofono fake;
@@ -88,6 +101,61 @@ static int modem_index(const gchar *path)
 	return -1;
 }
 
+static GVariant *modem_interfaces(int n)
+{
+	static const gchar *const phonebook[] = { "org.ofono.Phonebook", NULL };
+
+	return g_variant_new_strv(fake.phonebook[n] ? phonebook : NULL, fake.phonebook[n] ? 1 : 0);
+}
+
+/* org.ofono.Phonebook, on a modem that has one: one entry, Alice at 2;
+ * AddEntry puts a new one at 5, and there is no entry 9 */
+static void phonebook_method_call(const gchar *method, GVariant *params, GDBusMethodInvocation *invocation)
+{
+	GVariantBuilder b, entry;
+	guint32 index = 0;
+	const gchar *name = "", *number = "";
+
+	if (g_str_equal(method, "GetProperties")) {
+		g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+		g_variant_builder_add(&b, "{sv}", "Used", g_variant_new_uint32(1));
+		g_variant_builder_add(&b, "{sv}", "Capacity", g_variant_new_uint32(250));
+		g_variant_builder_add(&b, "{sv}", "NameLength", g_variant_new_uint32(14));
+		g_variant_builder_add(&b, "{sv}", "NumberLength", g_variant_new_uint32(20));
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(@a{sv})", g_variant_builder_end(&b)));
+		return;
+	}
+
+	if (g_str_equal(method, "GetEntries")) {
+		g_variant_builder_init(&b, G_VARIANT_TYPE("aa{sv}"));
+		g_variant_builder_init(&entry, G_VARIANT_TYPE("a{sv}"));
+		g_variant_builder_add(&entry, "{sv}", "Index", g_variant_new_uint32(2));
+		g_variant_builder_add(&entry, "{sv}", "Name", g_variant_new_string("Alice"));
+		g_variant_builder_add(&entry, "{sv}", "Number", g_variant_new_string("+31612345678"));
+		g_variant_builder_add(&entry, "{sv}", "Email", g_variant_new_string("alice@example.org"));
+		g_variant_builder_add_value(&b, g_variant_builder_end(&entry));
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(@aa{sv})", g_variant_builder_end(&b)));
+		return;
+	}
+
+	if (g_str_equal(method, "AddEntry"))
+		g_variant_get(params, "(&s&s)", &name, &number);
+	else if (g_str_equal(method, "UpdateEntry"))
+		g_variant_get(params, "(u&s&s)", &index, &name, &number);
+	else
+		g_variant_get(params, "(u)", &index);
+
+	g_free(fake.last_write);
+	fake.last_write = g_strdup_printf("%s %u %s %s", method, index, name, number);
+
+	if (index == 9)
+		g_dbus_method_invocation_return_dbus_error(invocation, "org.ofono.Error.NotFound", "no entry 9");
+	else if (g_str_equal(method, "AddEntry"))
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(u)", 5));
+	else
+		g_dbus_method_invocation_return_value(invocation, NULL);
+}
+
 static GVariant *modem_properties(int n)
 {
 	GVariantBuilder b;
@@ -95,7 +163,7 @@ static GVariant *modem_properties(int n)
 	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
 	g_variant_builder_add(&b, "{sv}", "Powered", g_variant_new_boolean(TRUE));
 	g_variant_builder_add(&b, "{sv}", "Online", g_variant_new_boolean(fake.online[n]));
-	g_variant_builder_add(&b, "{sv}", "Interfaces", g_variant_new_strv(NULL, 0));
+	g_variant_builder_add(&b, "{sv}", "Interfaces", modem_interfaces(n));
 	return g_variant_builder_end(&b);
 }
 
@@ -108,7 +176,11 @@ static void fake_method_call(GDBusConnection *conn, const gchar *sender, const g
 
 	g_mutex_lock(&fake.lock);
 
-	if (g_str_equal(iface, "org.ofono.Manager") && g_str_equal(method, "GetModems")) {
+	if (g_str_equal(iface, "org.ofono.Phonebook")) {
+		g_assert_true(n >= 0 && fake.phonebook[n]);
+		phonebook_method_call(method, params, invocation);
+	}
+	else if (g_str_equal(iface, "org.ofono.Manager") && g_str_equal(method, "GetModems")) {
 		int i;
 
 		g_variant_builder_init(&b, G_VARIANT_TYPE("a(oa{sv})"));
@@ -177,6 +249,29 @@ static void fake_add_modem(int n)
 	g_main_context_invoke(fake.context, modem_added_idle, &fake.listed[n]);
 }
 
+/* data: the modem's phonebook entry, which says which modem it is */
+static gboolean interfaces_changed_idle(gpointer data)
+{
+	int n = (int) ((gboolean *) data - fake.phonebook);
+	gchar *path = g_strdup_printf("/ril_%d", n);
+
+	g_mutex_lock(&fake.lock);
+	g_dbus_connection_emit_signal(fake.conn, NULL, path, "org.ofono.Modem", "PropertyChanged",
+		g_variant_new("(sv)", "Interfaces", modem_interfaces(n)), NULL);
+	g_mutex_unlock(&fake.lock);
+	g_free(path);
+	return G_SOURCE_REMOVE;
+}
+
+/* The SIM phonebook of modem n comes, as once its SIM is read, or goes */
+static void fake_set_phonebook(int n, gboolean phonebook)
+{
+	g_mutex_lock(&fake.lock);
+	fake.phonebook[n] = phonebook;
+	g_mutex_unlock(&fake.lock);
+	g_main_context_invoke(fake.context, interfaces_changed_idle, &fake.phonebook[n]);
+}
+
 static gboolean fake_online(int n)
 {
 	gboolean online;
@@ -198,6 +293,9 @@ struct telephony_service {
 	/* availability reports in order, as sim_id + 1, negative for "not available" */
 	int events[MAX_EVENTS];
 	int n_events;
+	/* the SIM phonebook reports: how many, and the last */
+	int simbook_reports[TELEPHONY_MAX_SIMS];
+	bool simbook_ready[TELEPHONY_MAX_SIMS];
 };
 
 static int power_set_done(const struct telephony_error *error, void *data)
@@ -259,6 +357,14 @@ void telephony_service_stk_request_notify(struct telephony_service *service, str
                                           stk_reply_fn reply_fn, void *token) { }
 void telephony_service_stk_cancel_notify(struct telephony_service *service, int sim_id, bool session,
                                          bool released) { }
+
+void telephony_service_simbook_status_notify(struct telephony_service *service, int sim_id, bool ready)
+{
+	g_assert_cmpint(sim_id, >=, 0);
+	g_assert_cmpint(sim_id, <, TELEPHONY_MAX_SIMS);
+	service->simbook_reports[sim_id]++;
+	service->simbook_ready[sim_id] = ready;
+}
 
 /* --- helpers ------------------------------------------------------------- */
 
@@ -354,6 +460,181 @@ static void test_both_from_start(void)
 	spin(50);
 }
 
+/* --- the SIM phonebook through the driver -------------------------------- */
+
+/* What the last simbook callback said; code -1 for no error */
+static struct {
+	int calls;
+	int code;
+	bool ready;
+	struct telephony_simbook_capacity capacity;
+	unsigned int index;
+	gchar *entries;
+} simbook;
+
+static void simbook_result(const struct telephony_error *error)
+{
+	simbook.calls++;
+	simbook.code = error ? error->code : -1;
+}
+
+static int simbook_status_done(const struct telephony_error *error, bool ready, void *data)
+{
+	simbook_result(error);
+	simbook.ready = ready;
+	return 0;
+}
+
+static int simbook_capacity_done(const struct telephony_error *error,
+								 const struct telephony_simbook_capacity *capacity, void *data)
+{
+	simbook_result(error);
+	if (capacity)
+		simbook.capacity = *capacity;
+	return 0;
+}
+
+static int simbook_read_done(const struct telephony_error *error, const struct telephony_simbook_entry *entries,
+							 unsigned int count, void *data)
+{
+	GString *out = g_string_new(NULL);
+	unsigned int i;
+
+	simbook_result(error);
+	for (i = 0; i < count; i++)
+		g_string_append_printf(out, "%s%u %s %s %s", i ? "|" : "", entries[i].index, entries[i].name,
+							   entries[i].number, entries[i].email ? entries[i].email : "-");
+	g_free(simbook.entries);
+	simbook.entries = g_string_free(out, FALSE);
+	return 0;
+}
+
+static int simbook_write_done(const struct telephony_error *error, unsigned int index, void *data)
+{
+	simbook_result(error);
+	simbook.index = index;
+	return 0;
+}
+
+static int simbook_delete_done(const struct telephony_error *error, void *data)
+{
+	simbook_result(error);
+	return 0;
+}
+
+#define SIMBOOK_WAIT(n) RUN_UNTIL(simbook.calls == (n))
+
+/*
+ * The phonebook comes once ofono has the SIM read and goes with it; the
+ * service hears of both, and the driver reads and writes it in between.
+ */
+static void test_simbook(void)
+{
+	struct telephony_service service;
+	gchar *last;
+
+	memset(&service, 0, sizeof(service));
+	memset(&simbook, 0, sizeof(simbook));
+	g_mutex_lock(&fake.lock);
+	fake.listed[0] = TRUE;
+	fake.listed[1] = FALSE;
+	fake.online[0] = FALSE;
+	fake.phonebook[0] = FALSE;
+	g_mutex_unlock(&fake.lock);
+
+	g_assert_cmpint(ofono_telephony_driver.probe(&service), ==, 0);
+	RUN_UNTIL(fake_online(0));
+
+	ofono_telephony_driver.simbook_status_query(&service, 0, simbook_status_done, NULL);
+	g_assert_cmpint(simbook.calls, ==, 1);
+	g_assert_cmpint(simbook.code, ==, -1);
+	g_assert_false(simbook.ready);
+	/* not there: answered at once */
+	ofono_telephony_driver.simbook_read(&service, 0, simbook_read_done, NULL);
+	g_assert_cmpint(simbook.calls, ==, 2);
+	g_assert_cmpint(simbook.code, ==, TELEPHONY_ERROR_NOT_AVAILABLE);
+	/* nor is a slot there is no modem for */
+	ofono_telephony_driver.simbook_status_query(&service, 3, simbook_status_done, NULL);
+	g_assert_cmpint(simbook.code, ==, TELEPHONY_ERROR_NOT_AVAILABLE);
+	g_assert_cmpint(service.simbook_reports[0], ==, 0);
+
+	fake_set_phonebook(0, TRUE);
+	RUN_UNTIL(service.simbook_reports[0] == 1);
+	g_assert_true(service.simbook_ready[0]);
+	ofono_telephony_driver.simbook_status_query(&service, 0, simbook_status_done, NULL);
+	g_assert_true(simbook.ready);
+	simbook.calls = 0;
+
+	ofono_telephony_driver.simbook_read(&service, 0, simbook_read_done, NULL);
+	SIMBOOK_WAIT(1);
+	g_assert_cmpint(simbook.code, ==, -1);
+	g_assert_cmpstr(simbook.entries, ==, "2 Alice +31612345678 alice@example.org");
+
+	ofono_telephony_driver.simbook_capacity_query(&service, 0, simbook_capacity_done, NULL);
+	SIMBOOK_WAIT(2);
+	g_assert_cmpint(simbook.capacity.used, ==, 1);
+	g_assert_cmpint(simbook.capacity.capacity, ==, 250);
+	g_assert_cmpint(simbook.capacity.name_length, ==, 14);
+	g_assert_cmpint(simbook.capacity.number_length, ==, 20);
+
+	/* index 0 adds, in the record ofono picks */
+	ofono_telephony_driver.simbook_write(&service, 0, 0, "Bob", "0123", simbook_write_done, NULL);
+	SIMBOOK_WAIT(3);
+	g_assert_cmpint(simbook.code, ==, -1);
+	g_assert_cmpuint(simbook.index, ==, 5);
+	g_mutex_lock(&fake.lock);
+	last = g_strdup(fake.last_write);
+	g_mutex_unlock(&fake.lock);
+	g_assert_cmpstr(last, ==, "AddEntry 0 Bob 0123");
+	g_free(last);
+
+	/* another sets that entry */
+	ofono_telephony_driver.simbook_write(&service, 0, 2, "Alice B", "", simbook_write_done, NULL);
+	SIMBOOK_WAIT(4);
+	g_assert_cmpint(simbook.code, ==, -1);
+	g_assert_cmpuint(simbook.index, ==, 2);
+	g_mutex_lock(&fake.lock);
+	last = g_strdup(fake.last_write);
+	g_mutex_unlock(&fake.lock);
+	g_assert_cmpstr(last, ==, "UpdateEntry 2 Alice B ");
+	g_free(last);
+
+	ofono_telephony_driver.simbook_delete(&service, 0, 2, simbook_delete_done, NULL);
+	SIMBOOK_WAIT(5);
+	g_assert_cmpint(simbook.code, ==, -1);
+
+	/* ofono's errors keep their meaning */
+	ofono_telephony_driver.simbook_delete(&service, 0, 9, simbook_delete_done, NULL);
+	SIMBOOK_WAIT(6);
+	g_assert_cmpint(simbook.code, ==, TELEPHONY_ERROR_NOT_FOUND);
+	ofono_telephony_driver.simbook_write(&service, 0, 9, "X", "1", simbook_write_done, NULL);
+	SIMBOOK_WAIT(7);
+	g_assert_cmpint(simbook.code, ==, TELEPHONY_ERROR_NOT_FOUND);
+	g_assert_cmpuint(simbook.index, ==, 0);
+
+	/* The SIM goes, and its phonebook */
+	fake_set_phonebook(0, FALSE);
+	RUN_UNTIL(service.simbook_reports[0] == 2);
+	g_assert_false(service.simbook_ready[0]);
+	ofono_telephony_driver.simbook_write(&service, 0, 0, "Bob", "0123", simbook_write_done, NULL);
+	g_assert_cmpint(simbook.calls, ==, 8);
+	g_assert_cmpint(simbook.code, ==, TELEPHONY_ERROR_NOT_AVAILABLE);
+
+	/* With the phonebook back, the driver going tells the service too */
+	fake_set_phonebook(0, TRUE);
+	RUN_UNTIL(service.simbook_reports[0] == 3);
+	ofono_telephony_driver.remove(&service);
+	spin(50);
+	g_assert_cmpint(service.simbook_reports[0], ==, 4);
+	g_assert_false(service.simbook_ready[0]);
+
+	g_mutex_lock(&fake.lock);
+	fake.phonebook[0] = FALSE;
+	g_mutex_unlock(&fake.lock);
+	g_free(simbook.entries);
+	simbook.entries = NULL;
+}
+
 int main(int argc, char **argv)
 {
 	GTestDBus *bus;
@@ -389,7 +670,7 @@ int main(int argc, char **argv)
 			gboolean manager = g_str_equal(fake.node->interfaces[j]->name, "org.ofono.Manager");
 			guint id;
 
-			/* the Manager on /, the Modem on the modems */
+			/* the Manager on /, the Modem and the Phonebook on the modems */
 			if (manager != g_str_equal(paths[i], "/"))
 				continue;
 			id = g_dbus_connection_register_object(fake.conn, paths[i], fake.node->interfaces[j],
@@ -410,6 +691,7 @@ int main(int argc, char **argv)
 
 	g_test_add_func("/ofonoslots/late-lower-modem", test_late_lower_modem);
 	g_test_add_func("/ofonoslots/both-from-start", test_both_from_start);
+	g_test_add_func("/ofonoslots/simbook", test_simbook);
 
 	ret = g_test_run();
 
@@ -418,6 +700,7 @@ int main(int argc, char **argv)
 	for (i = 0; i < fake.objects->len; i++)
 		g_dbus_connection_unregister_object(fake.conn, g_array_index(fake.objects, guint, i));
 	g_array_free(fake.objects, TRUE);
+	g_free(fake.last_write);
 	g_dbus_node_info_unref(fake.node);
 	g_dbus_connection_close_sync(fake.conn, NULL, NULL);
 	g_object_unref(fake.conn);

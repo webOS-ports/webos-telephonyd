@@ -38,6 +38,7 @@
 #include "ofonomessagemanager.h"
 #include "ofonomessage.h"
 #include "ofonostk.h"
+#include "ofonophonebook.h"
 #include "ofonomessagewatch.h"
 #include "ofonosmshistory.h"
 #include "utils.h"
@@ -68,6 +69,7 @@ struct ofono_sim_data {
 	struct ofono_message_manager *mm;
 	struct ofono_sms_history *sms_history;
 	struct ofono_stk *stk;
+	struct ofono_phonebook *phonebook;
 	enum telephony_sim_status sim_status;
 	bool initializing;
 	bool power_set_pending;
@@ -1562,6 +1564,208 @@ static void ofono_stk_select_item_op(struct telephony_service *service, int sim_
 	ofono_stk_select_item(od->stk, (guint8) index, stk_select_item_cb, cb_data_new(cb, data));
 }
 
+/* ------------------------------------------------------------------------
+ * SIM phonebook
+ * ------------------------------------------------------------------------ */
+
+static int simbook_error_code(enum ofono_phonebook_error error)
+{
+	switch (error) {
+	case OFONO_PHONEBOOK_ERROR_BUSY:
+		return TELEPHONY_ERROR_ALREADY_INPROGRESS;
+	case OFONO_PHONEBOOK_ERROR_FULL:
+		return TELEPHONY_ERROR_NO_SPACE;
+	case OFONO_PHONEBOOK_ERROR_NOT_FOUND:
+		return TELEPHONY_ERROR_NOT_FOUND;
+	case OFONO_PHONEBOOK_ERROR_INVALID:
+		return TELEPHONY_ERROR_INVALID_ARGUMENT;
+	case OFONO_PHONEBOOK_ERROR_NOT_SUPPORTED:
+		return TELEPHONY_ERROR_NOT_IMPLEMENTED;
+	case OFONO_PHONEBOOK_ERROR_GONE:
+		return TELEPHONY_ERROR_NOT_AVAILABLE;
+	default:
+		break;
+	}
+
+	return TELEPHONY_ERROR_FAIL;
+}
+
+/* The slot's phonebook; NULL when it has none, or there is no such slot */
+static struct ofono_phonebook* simbook_of(struct telephony_service *service, int sim_id)
+{
+	const struct ofono_sim_data *od = get_sim_data(service, sim_id);
+
+	return od ? od->phonebook : NULL;
+}
+
+static void ofono_simbook_status_query(struct telephony_service *service, int sim_id,
+								telephony_simbook_status_query_cb cb, void *data)
+{
+	struct ofono_sim_data *od = get_sim_data(service, sim_id);
+
+	if (!od) {
+		struct telephony_error nosim = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+		cb(&nosim, false, data);
+		return;
+	}
+
+	cb(NULL, od->phonebook != NULL, data);
+}
+
+static void simbook_capacity_cb(enum ofono_phonebook_error error,
+								const struct ofono_phonebook_properties *properties, void *data)
+{
+	struct cb_data *cbd = data;
+	telephony_simbook_capacity_query_cb cb = cbd->cb;
+	struct telephony_simbook_capacity capacity;
+
+	if (error != OFONO_PHONEBOOK_ERROR_NONE) {
+		struct telephony_error terr = { .code = simbook_error_code(error) };
+		cb(&terr, NULL, cbd->data);
+		g_free(cbd);
+		return;
+	}
+
+	capacity.used = properties->used;
+	capacity.capacity = properties->capacity;
+	capacity.name_length = properties->name_length;
+	capacity.number_length = properties->number_length;
+	cb(NULL, &capacity, cbd->data);
+	g_free(cbd);
+}
+
+static void ofono_simbook_capacity_query(struct telephony_service *service, int sim_id,
+								  telephony_simbook_capacity_query_cb cb, void *data)
+{
+	struct ofono_phonebook *pb = simbook_of(service, sim_id);
+
+	if (!pb) {
+		struct telephony_error terr = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+		cb(&terr, NULL, data);
+		return;
+	}
+
+	ofono_phonebook_get_properties(pb, simbook_capacity_cb, cb_data_new(cb, data));
+}
+
+static void simbook_read_cb(enum ofono_phonebook_error error, GPtrArray *entries, void *data)
+{
+	struct cb_data *cbd = data;
+	telephony_simbook_read_cb cb = cbd->cb;
+	struct telephony_simbook_entry *out;
+	unsigned int i;
+
+	if (error != OFONO_PHONEBOOK_ERROR_NONE) {
+		struct telephony_error terr = { .code = simbook_error_code(error) };
+		cb(&terr, NULL, 0, cbd->data);
+		g_free(cbd);
+		return;
+	}
+
+	out = g_new0(struct telephony_simbook_entry, entries->len ? entries->len : 1);
+
+	for (i = 0; i < entries->len; i++) {
+		const struct ofono_phonebook_entry *entry = g_ptr_array_index(entries, i);
+
+		out[i].index = entry->index;
+		out[i].name = entry->name;
+		out[i].number = entry->number;
+		out[i].additional_number = entry->additional_number;
+		out[i].second_name = entry->second_name;
+		out[i].email = entry->email;
+	}
+
+	cb(NULL, out, entries->len, cbd->data);
+	g_free(out);
+	g_free(cbd);
+}
+
+static void ofono_simbook_read(struct telephony_service *service, int sim_id, telephony_simbook_read_cb cb, void *data)
+{
+	struct ofono_phonebook *pb = simbook_of(service, sim_id);
+
+	if (!pb) {
+		struct telephony_error terr = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+		cb(&terr, NULL, 0, data);
+		return;
+	}
+
+	ofono_phonebook_get_entries(pb, simbook_read_cb, cb_data_new(cb, data));
+}
+
+static void simbook_write_cb(enum ofono_phonebook_error error, guint index, void *data)
+{
+	struct cb_data *cbd = data;
+	telephony_simbook_write_cb cb = cbd->cb;
+
+	if (error != OFONO_PHONEBOOK_ERROR_NONE) {
+		struct telephony_error terr = { .code = simbook_error_code(error) };
+		cb(&terr, 0, cbd->data);
+	}
+	else {
+		cb(NULL, index, cbd->data);
+	}
+
+	g_free(cbd);
+}
+
+static void ofono_simbook_write(struct telephony_service *service, int sim_id, unsigned int index, const char *name,
+						 const char *number, telephony_simbook_write_cb cb, void *data)
+{
+	struct ofono_phonebook *pb = simbook_of(service, sim_id);
+
+	if (!pb) {
+		struct telephony_error terr = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+		cb(&terr, 0, data);
+		return;
+	}
+
+	if (index == 0)
+		ofono_phonebook_add_entry(pb, name, number, simbook_write_cb, cb_data_new(cb, data));
+	else
+		ofono_phonebook_update_entry(pb, index, name, number, simbook_write_cb, cb_data_new(cb, data));
+}
+
+static void simbook_delete_cb(enum ofono_phonebook_error error, guint index, void *data)
+{
+	struct cb_data *cbd = data;
+	telephony_result_cb cb = cbd->cb;
+
+	if (error != OFONO_PHONEBOOK_ERROR_NONE) {
+		struct telephony_error terr = { .code = simbook_error_code(error) };
+		cb(&terr, cbd->data);
+	}
+	else {
+		cb(NULL, cbd->data);
+	}
+
+	g_free(cbd);
+}
+
+static void ofono_simbook_delete(struct telephony_service *service, int sim_id, unsigned int index,
+						  telephony_result_cb cb, void *data)
+{
+	struct ofono_phonebook *pb = simbook_of(service, sim_id);
+
+	if (!pb) {
+		struct telephony_error terr = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+		cb(&terr, data);
+		return;
+	}
+
+	ofono_phonebook_delete_entry(pb, index, simbook_delete_cb, cb_data_new(cb, data));
+}
+
+static void phonebook_free(struct ofono_sim_data *od)
+{
+	if (!od->phonebook)
+		return;
+
+	ofono_phonebook_free(od->phonebook);
+	od->phonebook = NULL;
+	telephony_service_simbook_status_notify(od->service, od->sim_id, false);
+}
+
 static void modem_prop_changed_cb(const gchar *name, void *data)
 {
 	struct ofono_sim_data *od = data;
@@ -1659,6 +1863,17 @@ static void modem_prop_changed_cb(const gchar *name, void *data)
 			stk_free(od);
 		}
 
+		/* ofono adds Phonebook once the SIM is ready, and reads it when
+		 * first asked */
+		if (!od->phonebook && ofono_modem_is_interface_supported(od->modem, OFONO_MODEM_INTERFACE_PHONEBOOK)) {
+			od->phonebook = ofono_phonebook_create(path);
+			if (od->phonebook)
+				telephony_service_simbook_status_notify(od->service, od->sim_id, true);
+		}
+		else if (od->phonebook && !ofono_modem_is_interface_supported(od->modem, OFONO_MODEM_INTERFACE_PHONEBOOK)) {
+			phonebook_free(od);
+		}
+
 		notify_sim_info(od);
 	}
 	else if (g_str_equal(name, "Powered")) {
@@ -1749,6 +1964,7 @@ void ofono_sim_info_query(struct telephony_service *service, int sim_id,
 static void free_used_instances(struct ofono_sim_data *od)
 {
 	stk_free(od);
+	phonebook_free(od);
 
 	if (od->mm) {
 		ofono_message_manager_free(od->mm);
@@ -2016,7 +2232,12 @@ struct telephony_driver ofono_telephony_driver = {
 	.ignore = ofono_ignore,
 	.hangup = ofono_hangup,
 	.send_sms = ofono_send_sms,
-	.stk_select_item = ofono_stk_select_item_op
+	.stk_select_item = ofono_stk_select_item_op,
+	.simbook_status_query = ofono_simbook_status_query,
+	.simbook_capacity_query = ofono_simbook_capacity_query,
+	.simbook_read = ofono_simbook_read,
+	.simbook_write = ofono_simbook_write,
+	.simbook_delete = ofono_simbook_delete,
 };
 
 // vim:ts=4:sw=4:noexpandtab

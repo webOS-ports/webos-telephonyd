@@ -60,6 +60,8 @@ void telephony_service_availability_changed_notify(struct telephony_service *ser
 void telephony_service_power_status_notify(struct telephony_service *service, int sim_id, bool power);
 void telephony_service_pin1_status_changed_notify(struct telephony_service *service, int sim_id, struct telephony_pin_status *pin_status);
 void telephony_service_sim_status_notify(struct telephony_service *service, int sim_id, enum telephony_sim_status sim_status);
+/* The SIM phonebook of the slot became readable (ready) or went away */
+void telephony_service_simbook_status_notify(struct telephony_service *service, int sim_id, bool ready);
 
 void telephony_service_network_status_changed_notify(struct telephony_service *service, int sim_id, struct telephony_network_status *net_status);
 void telephony_service_signal_strength_changed_notify(struct telephony_service *service, int sim_id, int bars);

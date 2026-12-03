@@ -60,7 +60,11 @@ enum telephony_error_type {
 	TELEPHONY_ERROR_INVALID_ARGUMENT,
 	TELEPHONY_ERROR_NOT_AVAILABLE,
 	TELEPHONY_ERROR_ALREADY_INPROGRESS,
-	TELEPHONY_ERROR_FAIL
+	TELEPHONY_ERROR_FAIL,
+	/* the SIM phonebook has no entry at that index */
+	TELEPHONY_ERROR_NOT_FOUND,
+	/* the SIM phonebook has no free record */
+	TELEPHONY_ERROR_NO_SPACE,
 };
 
 enum telephony_sim_status {
@@ -218,6 +222,30 @@ struct telephony_subscriber_info {
 	const gchar *mdn;
 };
 
+/*
+ * The SIM's own phonebook (ADN). Its entries have an index from 1, which stays
+ * the entry's: the record on the SIM it is in.
+ */
+struct telephony_simbook_entry {
+	unsigned int index;
+	const gchar *name;		/* "" for none */
+	const gchar *number;	/* "" for none; '+' for an international one */
+	const gchar *additional_number;	/* NULL for none */
+	const gchar *second_name;
+	const gchar *email;
+};
+
+/* -1 for what is not known */
+struct telephony_simbook_capacity {
+	int used;
+	int capacity;
+	/* the most bytes a name takes in the SIM's alphabet: as many GSM
+	 * characters, about half as many of others */
+	int name_length;
+	/* the most digits a number takes */
+	int number_length;
+};
+
 typedef void (*telephony_driver_result_cb)(void *data);
 
 typedef int (*telephony_result_cb)(const struct telephony_error* error, void *data);
@@ -239,6 +267,15 @@ typedef int (*telephony_fdn_status_query_cb)(const struct telephony_error* error
 typedef int (*telephony_rat_query_cb)(const struct telephony_error *error, enum telephony_radio_access_mode mode, void *data);
 typedef int (*telephony_sim_info_query_cb)(const struct telephony_error *error, struct telephony_sim_info *info, void *data);
 typedef int (*telephony_subscriber_id_query_cb)(const struct telephony_error *error, struct telephony_subscriber_info *info, void *data);
+/* ready: the SIM phonebook can be read and written */
+typedef int (*telephony_simbook_status_query_cb)(const struct telephony_error *error, bool ready, void *data);
+typedef int (*telephony_simbook_capacity_query_cb)(const struct telephony_error *error,
+												   const struct telephony_simbook_capacity *capacity, void *data);
+/* entries: count of them, in index order */
+typedef int (*telephony_simbook_read_cb)(const struct telephony_error *error,
+										 const struct telephony_simbook_entry *entries, unsigned int count, void *data);
+/* index: the entry written, for a new one the record it went to */
+typedef int (*telephony_simbook_write_cb)(const struct telephony_error *error, unsigned int index, void *data);
 
 struct telephony_driver {
 	int (*probe)(struct telephony_service *service);
@@ -296,6 +333,15 @@ struct telephony_driver {
 
 	/* SIM toolkit: start a session with the main menu item at index */
 	void (*stk_select_item)(struct telephony_service *service, int sim_id, int index, telephony_result_cb cb, void *data);
+
+	/* SIM phonebook */
+	void (*simbook_status_query)(struct telephony_service *service, int sim_id, telephony_simbook_status_query_cb cb, void *data);
+	void (*simbook_capacity_query)(struct telephony_service *service, int sim_id, telephony_simbook_capacity_query_cb cb, void *data);
+	void (*simbook_read)(struct telephony_service *service, int sim_id, telephony_simbook_read_cb cb, void *data);
+	/* index 0 adds the entry in a free record; another sets the entry at index */
+	void (*simbook_write)(struct telephony_service *service, int sim_id, unsigned int index, const char *name,
+						  const char *number, telephony_simbook_write_cb cb, void *data);
+	void (*simbook_delete)(struct telephony_service *service, int sim_id, unsigned int index, telephony_result_cb cb, void *data);
 };
 
 #endif
