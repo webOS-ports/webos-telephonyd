@@ -74,6 +74,9 @@ struct telephony_sim_state {
 	enum telephony_network_state network_state;
 	enum telephony_network_registration network_registration;
 	int signal_bars;
+	/* simbookStatusQuery's _rev: a new value each time the SIM phonebook
+	 * comes or goes, 0 until first asked */
+	gint64 simbook_rev;
 };
 
 struct telephony_service {

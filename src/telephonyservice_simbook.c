@@ -194,9 +194,31 @@ static bool check_driver(LSHandle *handle, LSMessage *message, bool has_op, cons
  * simbookStatusQuery
  * ------------------------------------------------------------------------ */
 
-static void put_status(jvalue_ref reply_obj, bool ready)
+/*
+ * The slot's simbookStatusQuery _rev, a new one when bump. Legacy clients keep
+ * an activity on simbookStatusQuery that fires when _rev is not the one they
+ * last saw, and read the phonebook again then. It goes up by one, but never
+ * below the time in seconds: a value from before a restart is not seen again.
+ */
+static gint64 simbook_rev(struct telephony_service *service, int sim_id, bool bump)
+{
+	struct telephony_sim_state *sim = telephony_service_sim_state(service, sim_id);
+	gint64 now = g_get_real_time() / G_USEC_PER_SEC;
+
+	if (!sim)
+		return -1;
+
+	if (bump || sim->simbook_rev == 0)
+		sim->simbook_rev = MAX(sim->simbook_rev + 1, now);
+
+	return sim->simbook_rev;
+}
+
+static void put_status(jvalue_ref reply_obj, bool ready, gint64 rev)
 {
 	jvalue_ref extended_obj = jobject_create();
+
+	jobject_put(reply_obj, J_CSTR_TO_JVAL("_rev"), jnumber_create_i64(rev));
 
 	jobject_put(extended_obj, J_CSTR_TO_JVAL("ready"), jboolean_create(ready));
 	/* legacy webOS: an ADN or SDN phonebook is ready when this is not -1 */
@@ -217,7 +239,7 @@ void telephony_service_simbook_status_notify(struct telephony_service *service, 
 	req_data.sim_id = sim_id;
 
 	reply_obj = reply_new(&req_data, NULL);
-	put_status(reply_obj, ready);
+	put_status(reply_obj, ready, simbook_rev(service, sim_id, true));
 	telephony_service_post_sim_subscription(service, "simbookStatusQuery", sim_id,
 											TELEPHONY_SIM_ROLE_VOICE, reply_obj);
 	j_release(&reply_obj);
@@ -229,7 +251,7 @@ static int simbook_status_query_finish(const struct telephony_error *error, bool
 	jvalue_ref reply_obj = reply_new(req_data, error);
 
 	if (!error)
-		put_status(reply_obj, ready);
+		put_status(reply_obj, ready, simbook_rev(req_data->user_data, req_data->sim_id, false));
 
 	reply_send(req_data, reply_obj);
 	return 0;
@@ -244,6 +266,7 @@ static int simbook_status_query_finish(const struct telephony_error *error, bool
  *  response, and on each change for a subscriber:
  *    {
  *       "returnValue": true, "errorCode": 0, "errorText": "success",
+ *       "_rev": <integer: a new one each time the phonebook comes or goes>,
  *       "extended": { "ready": <boolean>, "adnReady": <0 or -1>, "sdnReady": -1 }
  *    }
  **/

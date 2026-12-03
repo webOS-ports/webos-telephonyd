@@ -304,6 +304,7 @@ static struct telephony_service service;
 
 static void setup(void)
 {
+	memset(&sim0, 0, sizeof(sim0));
 	memset(&service, 0, sizeof(service));
 	service.driver = &driver;
 	service.palmHandle = &palm;
@@ -431,10 +432,15 @@ static void assert_refused(jvalue_ref reply, const char *text)
 static void test_status(void)
 {
 	jvalue_ref reply;
+	int64_t rev, now = g_get_real_time() / G_USEC_PER_SEC;
 
 	setup();
 	reply = call(_service_simbook_status_query_cb, "{}", false);
 	assert_success(reply);
+	/* a _rev from the clock, so that one from before a restart is not seen again */
+	rev = int_at(reply, "_rev");
+	g_assert_cmpint(rev, >=, now);
+	g_assert_cmpint(rev, <=, now + 5);
 	g_assert_true(bool_at(reply, "extended.ready"));
 	g_assert_cmpint(int_at(reply, "extended.adnReady"), ==, 0);
 	g_assert_cmpint(int_at(reply, "extended.sdnReady"), ==, -1);
@@ -444,6 +450,8 @@ static void test_status(void)
 	drv.ready = false;
 	reply = call(_service_simbook_status_query_cb, "{\"subscribe\":true}", true);
 	assert_success(reply);
+	/* the same until the phonebook comes or goes */
+	g_assert_cmpint(int_at(reply, "_rev"), ==, rev);
 	g_assert_false(bool_at(reply, "extended.ready"));
 	g_assert_cmpint(int_at(reply, "extended.adnReady"), ==, -1);
 	g_assert_true(bool_at(reply, "subscribed"));
@@ -457,12 +465,17 @@ static void test_status(void)
 	assert_success(reply);
 	g_assert_true(bool_at(reply, "extended.ready"));
 	g_assert_null(at(reply, "subscribed"));
+	g_assert_cmpint(int_at(reply, "_rev"), ==, rev + 1);
 	j_release(&reply);
 
 	telephony_service_simbook_status_notify(&service, 0, false);
 	g_assert_cmpuint(posts->len, ==, 2);
 	reply = luna_service_message_parse_and_validate(strchr(g_ptr_array_index(posts, 1), ' ') + 1);
 	g_assert_false(bool_at(reply, "extended.ready"));
+	g_assert_cmpint(int_at(reply, "_rev"), ==, rev + 2);
+	j_release(&reply);
+	reply = call(_service_simbook_status_query_cb, "{}", false);
+	g_assert_cmpint(int_at(reply, "_rev"), ==, rev + 2);
 	j_release(&reply);
 
 	/* a slot the service has no state for: nobody to tell */
