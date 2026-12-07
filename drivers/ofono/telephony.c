@@ -31,6 +31,7 @@
 #include "ofonoradiosettings.h"
 #include "ofonoims.h"
 #include "ofonoimsbearer.h"
+#include "userspaceims.h"
 #include "ofonocellinfo.h"
 #include "ofonotechnology.h"
 #include "ofonovoicecallmanager.h"
@@ -64,6 +65,7 @@ struct ofono_sim_data {
 	struct ofono_radio_settings *rs;
 	struct ofono_ims *ims;
 	struct ofono_ims_bearer_info *ims_bearer;
+	struct userspace_ims_info *imsd;
 	struct ofono_cell_info *cellinfo;
 	struct ofono_voicecall_manager *vm;
 	struct ofono_message_manager *mm;
@@ -585,6 +587,7 @@ static void retrieve_network_status(struct ofono_sim_data *od, struct telephony_
 		status->data_registered = false;
 		status->technology = "";
 		ofono_ims_fill_network_status(od->ims, od->ims_bearer, status);
+		userspace_ims_fill_network_status(od->imsd, status);
 		return;
 	}
 
@@ -617,6 +620,7 @@ static void retrieve_network_status(struct ofono_sim_data *od, struct telephony_
 	status->data_registered = false;
 	status->technology = ofono_network_technology_to_string(ofono_network_registration_get_technology(od->netreg));
 	ofono_ims_fill_network_status(od->ims, od->ims_bearer, status);
+	userspace_ims_fill_network_status(od->imsd, status);
 }
 
 static void notify_network_status(struct ofono_sim_data *od)
@@ -1985,6 +1989,9 @@ static void free_used_instances(struct ofono_sim_data *od)
 	ofono_ims_bearer_free(od->ims_bearer);
 	od->ims_bearer = NULL;
 
+	userspace_ims_free(od->imsd);
+	od->imsd = NULL;
+
 	ofono_cell_info_free(od->cellinfo);
 	od->cellinfo = NULL;
 
@@ -2042,6 +2049,13 @@ static struct ofono_sim_data* sim_data_new(struct ofono_data *parent, int sim_id
 	od->sim_id = sim_id;
 	od->sim_status = TELEPHONY_SIM_STATUS_SIM_INVALID;
 	od->initializing = false;
+
+	/* luneos-imsd is one system daemon, not a modem interface, so it is
+	 * watched for the slot's whole life rather than torn down and rebuilt
+	 * as ofono's interfaces come and go. Its "Bearer" change re-emits the
+	 * network status through the same path as a modem IMS change. */
+	od->imsd = userspace_ims_create();
+	userspace_ims_register_changed_handler(od->imsd, ims_prop_changed_cb, od);
 
 	return od;
 }
