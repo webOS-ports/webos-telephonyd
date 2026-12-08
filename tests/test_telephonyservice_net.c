@@ -38,6 +38,7 @@
 #include "telephonyservice_internal.h"
 #include "telephonydriver.h"
 #include "telephonysettings.h"
+#include "utils.h"
 
 GMainLoop *event_loop;
 
@@ -97,10 +98,27 @@ bool LSGmainAttach(LSHandle *sh, GMainLoop *loop, LSError *lserror)
 	return true;
 }
 
+/* the method table registered last, as the bus would call it */
+static LSMethod *registered_methods;
+
 bool LSRegisterCategory(LSHandle *sh, const char *category, LSMethod *methods, LSSignal *signals,
                         LSProperty *properties, LSError *lserror)
 {
+	registered_methods = methods;
 	return true;
+}
+
+static LSMethodFunction registered_method(const char *name)
+{
+	LSMethod *m;
+
+	g_assert_nonnull(registered_methods);
+	for (m = registered_methods; m->name; m++) {
+		if (g_str_equal(m->name, name))
+			return m->function;
+	}
+	g_assert_not_reached();
+	return NULL;
 }
 
 bool LSCategorySetData(LSHandle *sh, const char *category, void *user_data, LSError *lserror)
@@ -244,8 +262,19 @@ void telephony_service_mms_shutdown(struct telephony_service *service)
 {
 }
 
+/* telephonyservice_misc.c's, which is not built here: the answer only */
 int telephonyservice_common_finish(const struct telephony_error *error, void *data)
 {
+	struct luna_service_req_data *req_data = data;
+	char *payload;
+
+	if (error)
+		payload = g_strdup_printf("{\"returnValue\":false,\"errorCode\":%d}", error->code);
+	else
+		payload = g_strdup("{\"returnValue\":true}");
+	LSMessageReply(req_data->handle, req_data->message, payload, NULL);
+	g_free(payload);
+	luna_service_req_data_free(req_data);
 	return 0;
 }
 
@@ -305,11 +334,33 @@ static void driver_rat_query(struct telephony_service *service, int sim_id,
 	g_assert_not_reached();
 }
 
+/* imsWfcPreferenceSet: what reached the driver, and the error it answers */
+static int wfc_sets;
+static int wfc_sim = -1;
+static char *wfc_preference;
+static enum telephony_error_type *wfc_error;
+
+static void driver_ims_wfc_preference_set(struct telephony_service *service, int sim_id,
+                                          const char *preference, telephony_result_cb cb, void *data)
+{
+	wfc_sets++;
+	wfc_sim = sim_id;
+	g_free(wfc_preference);
+	wfc_preference = g_strdup(preference);
+	if (wfc_error) {
+		struct telephony_error error = { .code = *wfc_error };
+		cb(&error, data);
+		return;
+	}
+	cb(NULL, data);
+}
+
 static struct telephony_driver driver = {
 	.probe = driver_probe,
 	.remove = driver_remove,
 	.network_status_query = driver_network_status_query,
 	.rat_query = driver_rat_query,
+	.ims_wfc_preference_set = driver_ims_wfc_preference_set,
 };
 
 /* ------------------------------------------------------------------------
@@ -594,6 +645,94 @@ static void test_driver_without_query(void)
 	driver.network_status_query = driver_network_status_query;
 }
 
+static void wfc_set(struct telephony_service *service, const char *payload)
+{
+	LSMessage message = { payload, false };
+
+	g_clear_pointer(&last_reply, g_free);
+	/* through the method table, as the bus calls it */
+	registered_method("imsWfcPreferenceSet")(service->palmHandle, &message, service);
+	g_assert_nonnull(last_reply);
+}
+
+/* A preference a user can set reaches the voice SIM's driver; anything
+ * else is answered here */
+static void test_wfc_preference_set(void)
+{
+	struct telephony_service *service = start();
+	enum telephony_error_type not_available = TELEPHONY_ERROR_NOT_AVAILABLE;
+
+	telephony_service_sim_count_changed_notify(service, 2);
+	sim_info(service, 0, true, "8931000000000000001");
+	sim_info(service, 1, true, "8931000000000000002");
+	/* calls on SIM 2, data on SIM 1: it is the voice SIM's */
+	g_assert_true(telephony_service_set_default_sim(service, TELEPHONY_SIM_ROLE_VOICE, 1));
+	g_assert_true(telephony_service_set_default_sim(service, TELEPHONY_SIM_ROLE_DATA, 0));
+	telephony_service_sim_state(service, 0)->initialized = true;
+	wfc_sets = 0;
+	wfc_error = NULL;
+
+	/* not before the voice SIM's backend is up */
+	wfc_set(service, "{\"preference\":\"cellular\"}");
+	g_assert_nonnull(strstr(last_reply, "Backend not initialized"));
+	g_assert_cmpint(wfc_sets, ==, 0);
+	telephony_service_sim_state(service, 1)->initialized = true;
+
+	wfc_set(service, "{\"preference\":\"cellular\"}");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":true"));
+	g_assert_cmpint(wfc_sets, ==, 1);
+	g_assert_cmpint(wfc_sim, ==, 1);
+	g_assert_cmpstr(wfc_preference, ==, "cellular");
+
+	wfc_set(service, "{\"preference\":\"wifi-only\"}");
+	g_assert_cmpstr(wfc_preference, ==, "wifi-only");
+	g_assert_cmpint(wfc_sets, ==, 2);
+
+	/* not one: refused before the driver */
+	wfc_set(service, "{\"preference\":\"Cellular\"}");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	wfc_set(service, "{\"preference\":\"unknown\"}");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	wfc_set(service, "{\"preference\":true}");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	wfc_set(service, "{}");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	wfc_set(service, "not json");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	g_assert_cmpint(wfc_sets, ==, 2);
+
+	/* the driver's error is passed on */
+	wfc_error = &not_available;
+	wfc_set(service, "{\"preference\":\"wifi\"}");
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	g_assert_nonnull(strstr(last_reply, "\"errorCode\":3"));
+	g_assert_cmpint(wfc_sets, ==, 3);
+	wfc_error = NULL;
+
+	telephony_service_free(service);
+	g_clear_pointer(&wfc_preference, g_free);
+}
+
+/* A driver without it: not implemented */
+static void test_wfc_preference_set_unsupported(void)
+{
+	struct telephony_service *service;
+
+	driver.ims_wfc_preference_set = NULL;
+	service = start();
+	telephony_service_sim_count_changed_notify(service, 2);
+	sim_info(service, 1, true, "8931000000000000002");
+	telephony_service_sim_state(service, 1)->initialized = true;
+	wfc_sets = 0;
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "No implementation available*");
+	wfc_set(service, "{\"preference\":\"wifi\"}");
+	g_test_assert_expected_messages();
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	g_assert_cmpint(wfc_sets, ==, 0);
+	telephony_service_free(service);
+	driver.ims_wfc_preference_set = driver_ims_wfc_preference_set;
+}
+
 int main(int argc, char **argv)
 {
 	int ret;
@@ -609,6 +748,9 @@ int main(int argc, char **argv)
 	g_test_add_func("/telephonyservice-net/voice-sim-set", test_voice_sim_set);
 	g_test_add_func("/telephonyservice-net/driver-fails", test_driver_fails);
 	g_test_add_func("/telephonyservice-net/driver-without-query", test_driver_without_query);
+	g_test_add_func("/telephonyservice-net/wfc-preference-set", test_wfc_preference_set);
+	g_test_add_func("/telephonyservice-net/wfc-preference-set-unsupported",
+	                test_wfc_preference_set_unsupported);
 
 	ret = g_test_run();
 

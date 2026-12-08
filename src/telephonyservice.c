@@ -64,6 +64,7 @@ bool _service_device_lock_query_cb(LSHandle *handle, LSMessage *message, void *u
 bool _service_charge_source_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_rat_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_rat_set_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_ims_wfc_preference_set_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_subscriber_id_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_dial_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_answer_cb(LSHandle *handle, LSMessage *message, void *user_data);
@@ -106,6 +107,7 @@ static LSMethod _telephony_service_methods[]  = {
 	{ "networkSet", _service_network_set_cb },
 	{ "ratQuery", _service_rat_query_cb },
 	{ "ratSet", _service_rat_set_cb },
+	{ "imsWfcPreferenceSet", _service_ims_wfc_preference_set_cb },
 	{ "deviceLockQuery", _service_device_lock_query_cb },
 	{ "chargeSourceQuery", _service_charge_source_query_cb },
 	{ "subscriberIdQuery", _service_subscriber_id_query_cb },

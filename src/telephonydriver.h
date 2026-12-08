@@ -118,6 +118,10 @@ const char* telephony_radio_access_mode_to_string(enum telephony_radio_access_mo
 
 enum telephony_radio_access_mode telephony_radio_access_mode_from_string(const char *mode);
 
+/* A Wi-Fi calling preference a user can set: "wifi", "cellular" or
+ * "wifi-only", as a static string; NULL for anything else */
+const char* telephony_wfc_preference_from_string(const char *preference);
+
 struct telephony_network_status {
 	enum telephony_network_state state;
 	enum telephony_network_registration registration;
@@ -318,6 +322,8 @@ struct telephony_driver {
 	void (*network_selection_mode_query)(struct telephony_service *service, int sim_id, telephony_network_selection_mode_query_cb cb, void *data);
 	void (*rat_query)(struct telephony_service *service, int sim_id, telephony_rat_query_cb cb, void *data);
 	void (*rat_set)(struct telephony_service *service, int sim_id, enum telephony_radio_access_mode mode, telephony_result_cb cb, void *data);
+	/* preference: "wifi", "cellular" or "wifi-only" */
+	void (*ims_wfc_preference_set)(struct telephony_service *service, int sim_id, const char *preference, telephony_result_cb cb, void *data);
 
 	/* call control */
 	void (*dial)(struct telephony_service *service, int sim_id, const char *number, bool block_id, telephony_result_cb, void *data);

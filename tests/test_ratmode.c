@@ -65,9 +65,29 @@ static void test_to_string_out_of_range(void)
 					==, "unknown");
 }
 
+/* the Wi-Fi calling preferences a user can set, as static strings */
+static void test_wfc_preference(void)
+{
+	const char *pref = telephony_wfc_preference_from_string("cellular");
+
+	g_assert_cmpstr(pref, ==, "cellular");
+	/* the same pointer each time: it outlives what it was parsed from */
+	g_assert_true(pref == telephony_wfc_preference_from_string("cellular"));
+	g_assert_cmpstr(telephony_wfc_preference_from_string("wifi"), ==, "wifi");
+	g_assert_cmpstr(telephony_wfc_preference_from_string("wifi-only"), ==, "wifi-only");
+
+	g_assert_null(telephony_wfc_preference_from_string("unknown"));
+	g_assert_null(telephony_wfc_preference_from_string("Wifi"));
+	g_assert_null(telephony_wfc_preference_from_string("wifi "));
+	g_assert_null(telephony_wfc_preference_from_string(""));
+	g_assert_null(telephony_wfc_preference_from_string(NULL));
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
+
+	g_test_add_func("/wfcpreference/from-string", test_wfc_preference);
 
 	g_test_add_func("/ratmode/from-string-known", test_from_string_known_modes);
 	g_test_add_func("/ratmode/from-string-invalid", test_from_string_invalid);

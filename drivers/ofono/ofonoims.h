@@ -71,6 +71,13 @@ bool ofono_ims_get_bearer(struct ofono_ims *ims, enum ofono_ims_bearer *bearer);
  * while ofono has none */
 const char* ofono_ims_get_wfc_preference(struct ofono_ims *ims);
 
+/* Sets ofono's WfcPreference to "wifi", "cellular" or "wifi-only", for an
+ * IMS client on the host (luneos-imsd) to follow. ofono refuses it where
+ * the modem has a preference of its own (NotSupported); anything else is
+ * refused here, as invalid arguments. */
+void ofono_ims_set_wfc_preference(struct ofono_ims *ims, const char *preference,
+								  ofono_base_result_cb cb, void *data);
+
 /* Registered with IMS and able to carry voice; false without IMS. */
 bool ofono_ims_voice_available(struct ofono_ims *ims);
 

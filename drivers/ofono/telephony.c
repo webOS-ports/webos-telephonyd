@@ -1127,6 +1127,43 @@ void ofono_rat_set(struct telephony_service *service, int sim_id, enum telephony
 	}
 }
 
+static void ims_wfc_preference_set_cb(struct ofono_error *error, void *data)
+{
+	struct cb_data *cbd = data;
+	telephony_result_cb cb = cbd->cb;
+	struct telephony_error terr;
+
+	if (error) {
+		/* the modem's own preference: not to be set from here */
+		if (error->message && strstr(error->message, "org.ofono.Error.NotSupported"))
+			terr.code = TELEPHONY_ERROR_NOT_AVAILABLE;
+		else if (error->type == OFONO_ERROR_TYPE_INVALID_ARGUMENTS)
+			terr.code = TELEPHONY_ERROR_INVALID_ARGUMENT;
+		else
+			terr.code = TELEPHONY_ERROR_FAIL;
+		cb(&terr, cbd->data);
+	}
+	else {
+		cb(NULL, cbd->data);
+	}
+
+	g_free(cbd);
+}
+
+void ofono_ims_wfc_preference_set(struct telephony_service *service, int sim_id, const char *preference,
+								  telephony_result_cb cb, void *data)
+{
+	struct ofono_sim_data *od = get_sim_data(service, sim_id);
+	struct telephony_error error = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+
+	if (!od || !od->ims) {
+		cb(&error, data);
+		return;
+	}
+
+	ofono_ims_set_wfc_preference(od->ims, preference, ims_wfc_preference_set_cb, cb_data_new(cb, data));
+}
+
 void ofono_subscriber_id_query(struct telephony_service *service, int sim_id, telephony_subscriber_id_query_cb cb, void *data)
 {
 	struct ofono_sim_data *od = get_sim_data(service, sim_id);
@@ -2240,6 +2277,7 @@ struct telephony_driver ofono_telephony_driver = {
 	.network_set = ofono_network_set,
 	.rat_query = ofono_rat_query,
 	.rat_set = ofono_rat_set,
+	.ims_wfc_preference_set = ofono_ims_wfc_preference_set,
 	.subscriber_id_query = ofono_subscriber_id_query,
 	.dial = ofono_dial,
 	.answer = ofono_answer,

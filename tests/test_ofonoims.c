@@ -48,6 +48,11 @@ static struct {
 	gboolean registered;
 	gboolean voice_capable;
 	gboolean sms_capable;
+	/* SetProperty: the last asked for, and the error to answer it with */
+	gchar *set_name;
+	gchar *set_value;
+	int sets;
+	const gchar *set_error;
 } fake;
 
 /* What the code under test reported */
@@ -61,6 +66,23 @@ static void fake_method_call(GDBusConnection *conn, const gchar *sender, const g
                              GDBusMethodInvocation *invocation, gpointer user_data)
 {
 	GVariantBuilder props;
+
+	if (g_str_equal(method, "SetProperty")) {
+		GVariant *value = NULL;
+
+		g_free(fake.set_name);
+		g_free(fake.set_value);
+		g_variant_get(params, "(sv)", &fake.set_name, &value);
+		fake.set_value = g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) ?
+			g_variant_dup_string(value, NULL) : NULL;
+		g_variant_unref(value);
+		fake.sets++;
+		if (fake.set_error)
+			g_dbus_method_invocation_return_dbus_error(invocation, fake.set_error, "refused");
+		else
+			g_dbus_method_invocation_return_value(invocation, NULL);
+		return;
+	}
 
 	if (!g_str_equal(method, "GetProperties")) {
 		g_dbus_method_invocation_return_dbus_error(invocation, "org.ofono.Error.NotImplemented", method);
@@ -244,6 +266,90 @@ static void test_without_ims(void)
 	ofono_ims_free(NULL);
 }
 
+/* What ofono_ims_set_wfc_preference() answered */
+static struct {
+	gboolean done;
+	gboolean failed;
+	enum ofono_error_type type;
+	gchar *message;
+} set;
+
+static void set_cb(struct ofono_error *error, void *data)
+{
+	g_assert_true(data == &set);
+	set.done = TRUE;
+	set.failed = error != NULL;
+	if (error) {
+		set.type = error->type;
+		g_free(set.message);
+		set.message = g_strdup(error->message);
+	}
+}
+
+static void set_wfc(struct ofono_ims *ims, const char *preference)
+{
+	gboolean timeout = FALSE;
+	guint id = g_timeout_add(3000, timed_out, &timeout);
+
+	set.done = FALSE;
+	set.failed = FALSE;
+	ofono_ims_set_wfc_preference(ims, preference, set_cb, &set);
+	while (!set.done && !timeout)
+		g_main_context_iteration(NULL, TRUE);
+	if (!timeout)
+		g_source_remove(id);
+	g_assert_true(set.done);
+}
+
+/* Set over SetProperty, as a string in the variant */
+static void test_set_wfc_preference(void)
+{
+	struct ofono_ims *ims = create_ims();
+
+	fake.sets = 0;
+	fake.set_error = NULL;
+	set_wfc(ims, "cellular");
+	g_assert_false(set.failed);
+	g_assert_cmpint(fake.sets, ==, 1);
+	g_assert_cmpstr(fake.set_name, ==, "WfcPreference");
+	g_assert_cmpstr(fake.set_value, ==, "cellular");
+
+	set_wfc(ims, "wifi-only");
+	g_assert_false(set.failed);
+	g_assert_cmpstr(fake.set_value, ==, "wifi-only");
+
+	/* refused by ofono: the modem has its own; the message says so */
+	fake.set_error = "org.ofono.Error.NotSupported";
+	set_wfc(ims, "wifi");
+	g_assert_true(set.failed);
+	g_assert_cmpint(set.type, ==, OFONO_ERROR_TYPE_FAILED);
+	g_assert_nonnull(strstr(set.message, "org.ofono.Error.NotSupported"));
+	fake.set_error = NULL;
+
+	free_ims(ims);
+}
+
+/* Not a preference a user can set: refused here, nothing sent */
+static void test_set_wfc_preference_invalid(void)
+{
+	struct ofono_ims *ims = create_ims();
+
+	fake.sets = 0;
+	set_wfc(ims, "unknown");
+	g_assert_true(set.failed);
+	g_assert_cmpint(set.type, ==, OFONO_ERROR_TYPE_INVALID_ARGUMENTS);
+	set_wfc(ims, "");
+	g_assert_true(set.failed);
+	set_wfc(ims, NULL);
+	g_assert_true(set.failed);
+	set_wfc(NULL, "wifi");
+	g_assert_true(set.failed);
+	spin();
+	g_assert_cmpint(fake.sets, ==, 0);
+
+	free_ims(ims);
+}
+
 int main(int argc, char **argv)
 {
 	GTestDBus *bus;
@@ -283,6 +389,8 @@ int main(int argc, char **argv)
 	g_test_add_func("/ofonoims/changes-follow", test_changes_follow);
 	g_test_add_func("/ofonoims/other-properties-ignored", test_other_properties_ignored);
 	g_test_add_func("/ofonoims/without-ims", test_without_ims);
+	g_test_add_func("/ofonoims/set-wfc-preference", test_set_wfc_preference);
+	g_test_add_func("/ofonoims/set-wfc-preference-invalid", test_set_wfc_preference_invalid);
 
 	ret = g_test_run();
 

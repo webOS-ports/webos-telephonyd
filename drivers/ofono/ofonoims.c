@@ -202,6 +202,22 @@ const char* ofono_ims_get_wfc_preference(struct ofono_ims *ims)
 	return ims ? ims->wfc_preference : NULL;
 }
 
+void ofono_ims_set_wfc_preference(struct ofono_ims *ims, const char *preference,
+								  ofono_base_result_cb cb, void *data)
+{
+	struct ofono_error error;
+
+	if (!ims || !preference || !*ofono_ims_wfc_preference_parse(preference)) {
+		error.type = OFONO_ERROR_TYPE_INVALID_ARGUMENTS;
+		error.message = "Not a Wi-Fi calling preference";
+		cb(&error, data);
+		return;
+	}
+
+	ofono_base_set_property(ims->base, "WfcPreference",
+							g_variant_new_variant(g_variant_new_string(preference)), cb, data);
+}
+
 bool ofono_ims_voice_available(struct ofono_ims *ims)
 {
 	return ofono_ims_get_registered(ims) && ofono_ims_get_voice_capable(ims);

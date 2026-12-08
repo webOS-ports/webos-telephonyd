@@ -1034,3 +1034,79 @@ cleanup:
 }
 
 // vim:ts=4:sw=4:noexpandtab
+
+/**
+ * @brief Set the Wi-Fi calling preference
+ *
+ * Where the modem has no preference of its own and IMS over Wi-Fi is done
+ * on the host (luneos-imsd), whether calls go over Wi-Fi or cellular
+ * first, or over Wi-Fi only. networkStatusQuery reports it as
+ * ims.wfcPreference. Kept for the SIM.
+ *
+ * JSON format:
+ *  request:
+ *    {
+ *        "preference": "wifi" | "cellular" | "wifi-only",
+ *    }
+ *  response:
+ *    {
+ *       "returnValue": <boolean>,
+ *       "errorCode": <integer>,
+ *       "errorString": <string>,
+ *    }
+ *  A modem with a preference of its own answers errorCode for not available.
+ **/
+bool _service_ims_wfc_preference_set_cb(LSHandle *handle, LSMessage *message, void *user_data)
+{
+	struct telephony_service *service = user_data;
+	struct luna_service_req_data *req_data = NULL;
+	jvalue_ref parsed_obj = NULL;
+	jvalue_ref pref_obj = NULL;
+	const char *payload;
+	raw_buffer pref_buf;
+	const char *preference = NULL;
+
+	if (!service->driver || !service->driver->ims_wfc_preference_set) {
+		g_warning("No implementation available for service imsWfcPreferenceSet API method");
+		luna_service_message_reply_error_not_implemented(handle, message);
+		goto cleanup;
+	}
+
+	payload = LSMessageGetPayload(message);
+	parsed_obj = luna_service_message_parse_and_validate(payload);
+	if (jis_null(parsed_obj)) {
+		luna_service_message_reply_error_bad_json(handle, message);
+		goto cleanup;
+	}
+
+	if (!jobject_get_exists(parsed_obj, J_CSTR_TO_BUF("preference"), &pref_obj)) {
+		luna_service_message_reply_error_bad_json(handle, message);
+		goto cleanup;
+	}
+
+	pref_buf = jstring_get(pref_obj);
+	if (pref_buf.m_str) {
+		/* a static string: it outlives the buffer */
+		preference = telephony_wfc_preference_from_string(pref_buf.m_str);
+		jstring_free_buffer(pref_buf);
+	}
+
+	if (!preference) {
+		luna_service_message_reply_error_invalid_params(handle, message);
+		goto cleanup;
+	}
+
+	req_data = telephony_service_begin_parsed_request(service, handle, message, parsed_obj,
+															 TELEPHONY_SIM_ROLE_VOICE, true);
+	if (!req_data)
+		goto cleanup;
+
+	service->driver->ims_wfc_preference_set(service, req_data->sim_id, preference,
+											 telephonyservice_common_finish, req_data);
+
+cleanup:
+	if (!jis_null(parsed_obj))
+		j_release(&parsed_obj);
+
+	return true;
+}
