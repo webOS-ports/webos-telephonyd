@@ -147,4 +147,17 @@ enum telephony_radio_access_mode telephony_radio_access_mode_from_string(const c
 	return result;
 }
 
+const char* telephony_wfc_preference_from_string(const char *preference)
+{
+	static const char *const known[] = { "wifi", "cellular", "wifi-only" };
+	unsigned int i;
+
+	for (i = 0; preference && i < G_N_ELEMENTS(known); i++) {
+		if (g_str_equal(preference, known[i]))
+			return known[i];
+	}
+
+	return NULL;
+}
+
 // vim:ts=4:sw=4:noexpandtab
