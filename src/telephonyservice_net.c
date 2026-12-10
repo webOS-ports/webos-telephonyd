@@ -379,6 +379,138 @@ bool _service_cell_info_query_cb(LSHandle *handle, LSMessage *message, void *use
 	return true;
 }
 
+/*
+ * The reply of getCellInfo, and what its subscribers hear: the serving cell
+ * in the shape the cellTowers of a geolocation request take, so the location
+ * service can send it on as it is. "registered" marks the cell the modem is
+ * registered on; cellTowers is empty while there is none.
+ */
+static jvalue_ref build_cell_info_reply(int sim_id, const struct telephony_serving_cell *cell)
+{
+	jvalue_ref reply_obj = jobject_create();
+	jvalue_ref data_obj = jobject_create();
+	jvalue_ref towers = jarray_create(NULL);
+
+	jobject_put(reply_obj, J_CSTR_TO_JVAL("returnValue"), jboolean_create(true));
+	jobject_put(reply_obj, J_CSTR_TO_JVAL("errorCode"), jnumber_create_i32(0));
+	jobject_put(reply_obj, J_CSTR_TO_JVAL("errorText"), jstring_create(""));
+	telephony_service_add_sim_id(reply_obj, sim_id);
+
+	if (cell) {
+		jvalue_ref tower = jobject_create();
+
+		jobject_put(tower, J_CSTR_TO_JVAL("registered"), jboolean_create(true));
+		jobject_put(tower, J_CSTR_TO_JVAL("radioType"), jstring_create(cell->radio_type));
+		jobject_put(tower, J_CSTR_TO_JVAL("mobileCountryCode"), jnumber_create_i32(cell->mcc));
+		jobject_put(tower, J_CSTR_TO_JVAL("mobileNetworkCode"), jnumber_create_i32(cell->mnc));
+		jobject_put(tower, J_CSTR_TO_JVAL("locationAreaCode"), jnumber_create_i64(cell->area_code));
+		jobject_put(tower, J_CSTR_TO_JVAL("cellId"), jnumber_create_i64(cell->cell_id));
+		jarray_append(towers, tower);
+	}
+
+	jobject_put(data_obj, J_CSTR_TO_JVAL("cellTowers"), towers);
+	jobject_put(reply_obj, J_CSTR_TO_JVAL("data"), data_obj);
+
+	return reply_obj;
+}
+
+void telephony_service_serving_cell_changed_notify(struct telephony_service *service, int sim_id,
+												   const struct telephony_serving_cell *cell)
+{
+	const struct telephony_sim_state *sim;
+	jvalue_ref reply_obj;
+
+	sim = telephony_service_sim_state(service, sim_id);
+	if (!sim || sim->power_off_pending)
+		return;
+
+	reply_obj = build_cell_info_reply(sim_id, cell);
+	telephony_service_post_sim_subscription(service, "getCellInfo", sim_id,
+											TELEPHONY_SIM_ROLE_VOICE, reply_obj);
+	j_release(&reply_obj);
+}
+
+static int _service_get_cell_info_finish(const struct telephony_error *error,
+										 const struct telephony_serving_cell *cell, void *data)
+{
+	struct luna_service_req_data *req_data = data;
+	jvalue_ref reply_obj;
+
+	if (error) {
+		luna_service_message_reply_custom_error(req_data->handle, req_data->message,
+												"No cell information available");
+		luna_service_req_data_free(req_data);
+		return 0;
+	}
+
+	reply_obj = build_cell_info_reply(req_data->sim_id, cell);
+	if (req_data->subscribed)
+		jobject_put(reply_obj, J_CSTR_TO_JVAL("subscribed"), jboolean_create(true));
+
+	if (!luna_service_message_validate_and_send(req_data->handle, req_data->message, reply_obj))
+		luna_service_message_reply_error_internal(req_data->handle, req_data->message);
+
+	j_release(&reply_obj);
+	luna_service_req_data_free(req_data);
+	return 0;
+}
+
+/**
+ * @brief The cell the modem is registered on, for the location service to
+ * estimate a position from. Subscribable: subscribers hear when the modem
+ * moves to another cell, or loses or finds one.
+ *
+ * JSON format:
+ *  request:
+ *    { ["simId": <integer>], ["subscribe": <boolean>] }
+ *  response:
+ *    {
+ *       "returnValue": true,
+ *       "errorCode": 0,
+ *       "errorText": "",
+ *       "simId": <integer>,
+ *       ["subscribed": <boolean>,]
+ *       "data": {
+ *           "cellTowers": [ { "registered": true,
+ *                             "radioType": "gsm" | "wcdma" | "lte" | "nr",
+ *                             "mobileCountryCode": <integer>,
+ *                             "mobileNetworkCode": <integer>,
+ *                             "locationAreaCode": <integer>,
+ *                             "cellId": <integer> } ]
+ *       }
+ *    }
+ *  locationAreaCode is the TAC on LTE and NR. cellTowers is empty while the
+ *  modem is registered on no cell, or on one it does not name.
+ **/
+bool _service_get_cell_info_cb(LSHandle *handle, LSMessage *message, void *user_data)
+{
+	struct telephony_service *service = user_data;
+	struct luna_service_req_data *req_data = NULL;
+	const struct telephony_sim_state *sim = NULL;
+
+	if (!service->driver || !service->driver->serving_cell_query) {
+		g_warning("No implementation available for service getCellInfo API method");
+		luna_service_message_reply_error_not_implemented(handle, message);
+		return true;
+	}
+
+	req_data = telephony_service_begin_request(service, handle, message, "getCellInfo",
+											   TELEPHONY_SIM_ROLE_VOICE, false, true, NULL);
+	if (!req_data)
+		return true;
+
+	sim = telephony_service_sim_state(service, req_data->sim_id);
+
+	/* Before the backend is up there is no cell yet; subscribers still hear
+	 * the first one when it comes */
+	if (!sim || !sim->initialized)
+		_service_get_cell_info_finish(NULL, NULL, req_data);
+	else
+		service->driver->serving_cell_query(service, req_data->sim_id, _service_get_cell_info_finish, req_data);
+
+	return true;
+}
+
 static int _service_network_status_query_finish(const struct telephony_error *error, struct telephony_network_status *net_status, void *data)
 {
 	struct luna_service_req_data *req_data = data;

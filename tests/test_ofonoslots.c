@@ -60,6 +60,10 @@ static const gchar fake_ofono_xml[] =
 	"    <method name='SetProperty'><arg type='s' direction='in'/><arg type='v' direction='in'/></method>"
 	"    <signal name='PropertyChanged'><arg type='s'/><arg type='v'/></signal>"
 	"  </interface>"
+	"  <interface name='org.ofono.NetworkRegistration'>"
+	"    <method name='GetProperties'><arg type='a{sv}' direction='out'/></method>"
+	"    <signal name='PropertyChanged'><arg type='s'/><arg type='v'/></signal>"
+	"  </interface>"
 	"  <interface name='org.ofono.Phonebook'>"
 	"    <method name='GetProperties'><arg type='a{sv}' direction='out'/></method>"
 	"    <method name='GetEntries'><arg type='aa{sv}' direction='out'/></method>"
@@ -85,6 +89,9 @@ struct fake_ofono {
 	gboolean listed[N_MODEMS];	/* in GetModems */
 	gboolean online[N_MODEMS];	/* set through SetProperty */
 	gboolean phonebook[N_MODEMS];	/* has org.ofono.Phonebook */
+	gboolean netreg[N_MODEMS];	/* has org.ofono.NetworkRegistration */
+	/* its properties, as GVariants by name */
+	GHashTable *netreg_props[N_MODEMS];
 	/* the phonebook's last write: "method index name number" */
 	gchar *last_write;
 };
@@ -103,9 +110,27 @@ static int modem_index(const gchar *path)
 
 static GVariant *modem_interfaces(int n)
 {
-	static const gchar *const phonebook[] = { "org.ofono.Phonebook", NULL };
+	const gchar *interfaces[2];
+	gssize count = 0;
 
-	return g_variant_new_strv(fake.phonebook[n] ? phonebook : NULL, fake.phonebook[n] ? 1 : 0);
+	if (fake.phonebook[n])
+		interfaces[count++] = "org.ofono.Phonebook";
+	if (fake.netreg[n])
+		interfaces[count++] = "org.ofono.NetworkRegistration";
+	return g_variant_new_strv(interfaces, count);
+}
+
+static GVariant *netreg_properties(int n)
+{
+	GVariantBuilder b;
+	GHashTableIter iter;
+	gpointer name, value;
+
+	g_variant_builder_init(&b, G_VARIANT_TYPE("a{sv}"));
+	g_hash_table_iter_init(&iter, fake.netreg_props[n]);
+	while (g_hash_table_iter_next(&iter, &name, &value))
+		g_variant_builder_add(&b, "{sv}", (const gchar *) name, (GVariant *) value);
+	return g_variant_builder_end(&b);
 }
 
 /* org.ofono.Phonebook, on a modem that has one: one entry, Alice at 2;
@@ -176,7 +201,12 @@ static void fake_method_call(GDBusConnection *conn, const gchar *sender, const g
 
 	g_mutex_lock(&fake.lock);
 
-	if (g_str_equal(iface, "org.ofono.Phonebook")) {
+	if (g_str_equal(iface, "org.ofono.NetworkRegistration")) {
+		g_assert_true(n >= 0 && fake.netreg[n]);
+		g_assert_true(g_str_equal(method, "GetProperties"));
+		g_dbus_method_invocation_return_value(invocation, g_variant_new("(@a{sv})", netreg_properties(n)));
+	}
+	else if (g_str_equal(iface, "org.ofono.Phonebook")) {
 		g_assert_true(n >= 0 && fake.phonebook[n]);
 		phonebook_method_call(method, params, invocation);
 	}
@@ -272,6 +302,51 @@ static void fake_set_phonebook(int n, gboolean phonebook)
 	g_main_context_invoke(fake.context, interfaces_changed_idle, &fake.phonebook[n]);
 }
 
+/* The NetworkRegistration of modem n comes or goes */
+static void fake_set_netreg(int n, gboolean netreg)
+{
+	g_mutex_lock(&fake.lock);
+	fake.netreg[n] = netreg;
+	g_mutex_unlock(&fake.lock);
+	g_main_context_invoke(fake.context, interfaces_changed_idle, &fake.phonebook[n]);
+}
+
+struct netreg_change {
+	int n;
+	gchar *name;
+	GVariant *value;
+};
+
+static gboolean netreg_changed_idle(gpointer data)
+{
+	struct netreg_change *change = data;
+	gchar *path = g_strdup_printf("/ril_%d", change->n);
+
+	g_mutex_lock(&fake.lock);
+	g_hash_table_insert(fake.netreg_props[change->n], g_strdup(change->name), g_variant_ref(change->value));
+	if (fake.netreg[change->n])
+		g_dbus_connection_emit_signal(fake.conn, NULL, path, "org.ofono.NetworkRegistration", "PropertyChanged",
+			g_variant_new("(s@v)", change->name, g_variant_new_variant(change->value)), NULL);
+	g_mutex_unlock(&fake.lock);
+
+	g_free(path);
+	g_free(change->name);
+	g_variant_unref(change->value);
+	g_free(change);
+	return G_SOURCE_REMOVE;
+}
+
+/* A NetworkRegistration property of modem n changes, as ofono signals it */
+static void fake_netreg_set(int n, const gchar *name, GVariant *value)
+{
+	struct netreg_change *change = g_new0(struct netreg_change, 1);
+
+	change->n = n;
+	change->name = g_strdup(name);
+	change->value = g_variant_ref_sink(value);
+	g_main_context_invoke(fake.context, netreg_changed_idle, change);
+}
+
 static gboolean fake_online(int n)
 {
 	gboolean online;
@@ -293,6 +368,10 @@ struct telephony_service {
 	/* availability reports in order, as sim_id + 1, negative for "not available" */
 	int events[MAX_EVENTS];
 	int n_events;
+	/* the getCellInfo reports: how many, and the last */
+	int cell_reports[TELEPHONY_MAX_SIMS];
+	bool have_cell[TELEPHONY_MAX_SIMS];
+	struct telephony_serving_cell cell[TELEPHONY_MAX_SIMS];
 	/* the SIM phonebook reports: how many, and the last */
 	int simbook_reports[TELEPHONY_MAX_SIMS];
 	bool simbook_ready[TELEPHONY_MAX_SIMS];
@@ -348,6 +427,17 @@ void telephony_service_sim_status_notify(struct telephony_service *service, int 
 void telephony_service_network_status_changed_notify(struct telephony_service *service, int sim_id,
                                                      struct telephony_network_status *net_status) { }
 void telephony_service_signal_strength_changed_notify(struct telephony_service *service, int sim_id, int bars) { }
+
+void telephony_service_serving_cell_changed_notify(struct telephony_service *service, int sim_id,
+												   const struct telephony_serving_cell *cell)
+{
+	g_assert_cmpint(sim_id, >=, 0);
+	g_assert_cmpint(sim_id, <, TELEPHONY_MAX_SIMS);
+	service->cell_reports[sim_id]++;
+	service->have_cell[sim_id] = cell != NULL;
+	if (cell)
+		service->cell[sim_id] = *cell;
+}
 void telephony_service_incoming_message_notify(struct telephony_service *service, int sim_id,
                                                struct telephony_message *message) { }
 void telephony_service_sms_status_report(struct telephony_service *service, const char *ref, bool delivered) { }
@@ -635,6 +725,134 @@ static void test_simbook(void)
 	simbook.entries = NULL;
 }
 
+
+/* --- the serving cell through the driver ---------------------------------- */
+
+static struct {
+	int calls;
+	int code;
+	bool have_cell;
+	struct telephony_serving_cell cell;
+} serving;
+
+static int serving_cell_done(const struct telephony_error *error, const struct telephony_serving_cell *cell,
+							 void *data)
+{
+	serving.calls++;
+	serving.code = error ? error->code : -1;
+	serving.have_cell = cell != NULL;
+	if (cell)
+		serving.cell = *cell;
+	return 0;
+}
+
+/*
+ * The Q25 on Vodafone NL: the cell its NetworkRegistration names, asked for
+ * and followed through a handover, which ofono reports one property at a
+ * time; subscribers hear each different cell once.
+ */
+static void test_serving_cell(void)
+{
+	struct telephony_service service;
+	GHashTable *props;
+	int reports;
+
+	memset(&service, 0, sizeof(service));
+	memset(&serving, 0, sizeof(serving));
+	props = fake.netreg_props[0];
+	g_mutex_lock(&fake.lock);
+	g_hash_table_remove_all(props);
+	g_hash_table_insert(props, g_strdup("Status"), g_variant_ref_sink(g_variant_new_string("registered")));
+	g_hash_table_insert(props, g_strdup("Technology"), g_variant_ref_sink(g_variant_new_string("edge")));
+	g_hash_table_insert(props, g_strdup("MobileCountryCode"), g_variant_ref_sink(g_variant_new_string("204")));
+	g_hash_table_insert(props, g_strdup("MobileNetworkCode"), g_variant_ref_sink(g_variant_new_string("04")));
+	g_hash_table_insert(props, g_strdup("LocationAreaCode"), g_variant_ref_sink(g_variant_new_uint16(201)));
+	g_hash_table_insert(props, g_strdup("CellId"), g_variant_ref_sink(g_variant_new_uint32(3498)));
+	fake.listed[0] = TRUE;
+	fake.listed[1] = FALSE;
+	fake.online[0] = FALSE;
+	fake.netreg[0] = FALSE;
+	g_mutex_unlock(&fake.lock);
+
+	g_assert_cmpint(ofono_telephony_driver.probe(&service), ==, 0);
+	RUN_UNTIL(fake_online(0));
+
+	/* no NetworkRegistration yet: no cell, and nothing to tell */
+	ofono_telephony_driver.serving_cell_query(&service, 0, serving_cell_done, NULL);
+	g_assert_cmpint(serving.calls, ==, 1);
+	g_assert_cmpint(serving.code, ==, -1);
+	g_assert_false(serving.have_cell);
+	g_assert_cmpint(service.cell_reports[0], ==, 0);
+	/* nor a slot there is no modem for */
+	ofono_telephony_driver.serving_cell_query(&service, 3, serving_cell_done, NULL);
+	g_assert_cmpint(serving.code, ==, TELEPHONY_ERROR_NOT_AVAILABLE);
+	g_assert_false(serving.have_cell);
+
+	/* it comes, already registered: the cell, told once */
+	fake_set_netreg(0, TRUE);
+	RUN_UNTIL(service.cell_reports[0] >= 1 && service.have_cell[0]);
+	spin(700);
+	g_assert_cmpint(service.cell_reports[0], ==, 1);
+	g_assert_cmpstr(service.cell[0].radio_type, ==, "gsm");
+	g_assert_cmpint(service.cell[0].mcc, ==, 204);
+	g_assert_cmpint(service.cell[0].mnc, ==, 4);
+	g_assert_cmpuint(service.cell[0].area_code, ==, 201);
+	g_assert_cmpuint(service.cell[0].cell_id, ==, 3498);
+
+	ofono_telephony_driver.serving_cell_query(&service, 0, serving_cell_done, NULL);
+	g_assert_true(serving.have_cell);
+	g_assert_cmpuint(serving.cell.cell_id, ==, 3498);
+
+	/* a property that names no other cell: nothing */
+	fake_netreg_set(0, "Strength", g_variant_new_byte(40));
+	fake_netreg_set(0, "Status", g_variant_new_string("registered"));
+	spin(700);
+	g_assert_cmpint(service.cell_reports[0], ==, 1);
+
+	/* a handover to LTE, as ofono sends it: the area, the cell, the RAT;
+	 * told once, the whole new cell, never the new id with the old area */
+	fake_netreg_set(0, "LocationAreaCode", g_variant_new_uint16(0x1a2b));
+	fake_netreg_set(0, "CellId", g_variant_new_uint32(0x0abcdef1));
+	fake_netreg_set(0, "Technology", g_variant_new_string("lte"));
+	RUN_UNTIL(service.cell_reports[0] == 2);
+	spin(700);
+	reports = service.cell_reports[0];
+	g_assert_cmpint(reports, ==, 2);
+	g_assert_cmpstr(service.cell[0].radio_type, ==, "lte");
+	g_assert_cmpuint(service.cell[0].area_code, ==, 0x1a2b);
+	g_assert_cmpuint(service.cell[0].cell_id, ==, 0x0abcdef1);
+
+	/* the same cell again: nothing */
+	fake_netreg_set(0, "CellId", g_variant_new_uint32(0x0abcdef1));
+	spin(700);
+	g_assert_cmpint(service.cell_reports[0], ==, reports);
+
+	/* coverage lost: told there is no cell */
+	fake_netreg_set(0, "Status", g_variant_new_string("searching"));
+	RUN_UNTIL(service.cell_reports[0] == reports + 1);
+	g_assert_false(service.have_cell[0]);
+	ofono_telephony_driver.serving_cell_query(&service, 0, serving_cell_done, NULL);
+	g_assert_false(serving.have_cell);
+
+	/* back, roaming */
+	fake_netreg_set(0, "Status", g_variant_new_string("roaming"));
+	RUN_UNTIL(service.cell_reports[0] == reports + 2);
+	g_assert_true(service.have_cell[0]);
+	g_assert_cmpuint(service.cell[0].cell_id, ==, 0x0abcdef1);
+
+	/* the NetworkRegistration goes with the modem's network: no cell */
+	fake_set_netreg(0, FALSE);
+	RUN_UNTIL(service.cell_reports[0] == reports + 3);
+	g_assert_false(service.have_cell[0]);
+
+	ofono_telephony_driver.remove(&service);
+	spin(50);
+
+	g_mutex_lock(&fake.lock);
+	g_hash_table_remove_all(props);
+	g_mutex_unlock(&fake.lock);
+}
+
 int main(int argc, char **argv)
 {
 	GTestDBus *bus;
@@ -652,6 +870,9 @@ int main(int argc, char **argv)
 	g_setenv("DBUS_SYSTEM_BUS_ADDRESS", g_test_dbus_get_bus_address(bus), TRUE);
 
 	g_mutex_init(&fake.lock);
+	for (i = 0; i < N_MODEMS; i++)
+		fake.netreg_props[i] = g_hash_table_new_full(g_str_hash, g_str_equal, g_free,
+													 (GDestroyNotify) g_variant_unref);
 	fake.context = g_main_context_new();
 	fake.loop = g_main_loop_new(fake.context, FALSE);
 	fake.objects = g_array_new(FALSE, FALSE, sizeof(guint));
@@ -692,6 +913,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/ofonoslots/late-lower-modem", test_late_lower_modem);
 	g_test_add_func("/ofonoslots/both-from-start", test_both_from_start);
 	g_test_add_func("/ofonoslots/simbook", test_simbook);
+	g_test_add_func("/ofonoslots/serving-cell", test_serving_cell);
 
 	ret = g_test_run();
 
@@ -701,6 +923,8 @@ int main(int argc, char **argv)
 		g_dbus_connection_unregister_object(fake.conn, g_array_index(fake.objects, guint, i));
 	g_array_free(fake.objects, TRUE);
 	g_free(fake.last_write);
+	for (i = 0; i < N_MODEMS; i++)
+		g_hash_table_destroy(fake.netreg_props[i]);
 	g_dbus_node_info_unref(fake.node);
 	g_dbus_connection_close_sync(fake.conn, NULL, NULL);
 	g_object_unref(fake.conn);

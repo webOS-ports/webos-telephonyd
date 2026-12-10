@@ -65,6 +65,9 @@ void telephony_service_simbook_status_notify(struct telephony_service *service, 
 
 void telephony_service_network_status_changed_notify(struct telephony_service *service, int sim_id, struct telephony_network_status *net_status);
 void telephony_service_signal_strength_changed_notify(struct telephony_service *service, int sim_id, int bars);
+/* The modem moved to another cell, or lost or found one; cell NULL for none */
+void telephony_service_serving_cell_changed_notify(struct telephony_service *service, int sim_id,
+												   const struct telephony_serving_cell *cell);
 
 enum telephony_message_type {
 	TELEPHONY_MESSAGE_TYPE_UNKNOWN,

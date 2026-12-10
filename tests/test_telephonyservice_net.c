@@ -63,6 +63,7 @@ static char *last_reply;
 
 bool _service_network_status_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_rat_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_get_cell_info_cb(LSHandle *handle, LSMessage *message, void *user_data);
 
 bool LSErrorInit(LSError *error)
 {
@@ -305,10 +306,32 @@ static void driver_rat_query(struct telephony_service *service, int sim_id,
 	g_assert_not_reached();
 }
 
+/* the cell each SIM's modem is registered on; NULL for none */
+static const struct telephony_serving_cell *sim_cell[2];
+static int cell_queries[2];
+
+static void driver_serving_cell_query(struct telephony_service *service, int sim_id,
+                                      telephony_serving_cell_query_cb cb, void *data)
+{
+	g_assert_cmpint(sim_id, >=, 0);
+	g_assert_cmpint(sim_id, <, 2);
+	cell_queries[sim_id]++;
+	cb(NULL, sim_cell[sim_id], data);
+}
+
+/* a SIM that comes up is switched on; nothing to do here */
+static void driver_power_set(struct telephony_service *service, int sim_id, bool power,
+                             telephony_result_cb cb, void *data)
+{
+	cb(NULL, data);
+}
+
 static struct telephony_driver driver = {
 	.probe = driver_probe,
 	.remove = driver_remove,
+	.power_set = driver_power_set,
 	.network_status_query = driver_network_status_query,
+	.serving_cell_query = driver_serving_cell_query,
 	.rat_query = driver_rat_query,
 };
 
@@ -405,6 +428,8 @@ static struct telephony_service* start(void)
 	g_clear_pointer(&last_reply, g_free);
 	memset(queries, 0, sizeof(queries));
 	memset(sim_fails, 0, sizeof(sim_fails));
+	memset(cell_queries, 0, sizeof(cell_queries));
+	memset(sim_cell, 0, sizeof(sim_cell));
 	status_noservice(&sim_status[0]);
 	status_noservice(&sim_status[1]);
 
@@ -594,6 +619,226 @@ static void test_driver_without_query(void)
 	driver.network_status_query = driver_network_status_query;
 }
 
+
+/* ------------------------------------------------------------------------
+ * getCellInfo
+ * ------------------------------------------------------------------------ */
+
+/* The Q25 on Vodafone NL over EDGE, as oFono's NetworkRegistration had it */
+static const struct telephony_serving_cell vodafone_edge = {
+	.radio_type = "gsm", .mcc = 204, .mnc = 4, .area_code = 201, .cell_id = 3498,
+};
+
+/* An LTE cell: a TAC and a 28-bit E-UTRAN cell id */
+static const struct telephony_serving_cell lte_cell = {
+	.radio_type = "lte", .mcc = 204, .mnc = 8, .area_code = 0xfffd, .cell_id = 0x0fffffffu,
+};
+
+static jvalue_ref parse_json(const char *payload)
+{
+	jschema_ref schema = jschema_parse(j_cstr_to_buffer("{}"), DOMOPT_NOOPT, NULL);
+	jvalue_ref parsed = jdom_create(j_cstr_to_buffer(payload), schema, NULL);
+
+	jschema_release(&schema);
+	g_assert_true(jis_object(parsed));
+	return parsed;
+}
+
+/* data.cellTowers of a getCellInfo reply or post, checked for its frame */
+static jvalue_ref cell_towers(jvalue_ref reply)
+{
+	jvalue_ref value = NULL, data = NULL, towers = NULL;
+	bool return_value = false;
+	int32_t error_code = -1;
+
+	g_assert_true(jobject_get_exists(reply, j_cstr_to_buffer("returnValue"), &value));
+	jboolean_get(value, &return_value);
+	g_assert_true(return_value);
+	/* the location service drops any reply without errorCode 0 */
+	g_assert_true(jobject_get_exists(reply, j_cstr_to_buffer("errorCode"), &value));
+	jnumber_get_i32(value, &error_code);
+	g_assert_cmpint(error_code, ==, 0);
+	g_assert_true(jobject_get_exists(reply, j_cstr_to_buffer("data"), &data));
+	g_assert_true(jobject_get_exists(data, j_cstr_to_buffer("cellTowers"), &towers));
+	g_assert_true(jis_array(towers));
+	return towers;
+}
+
+static int64_t tower_number(jvalue_ref tower, const char *name)
+{
+	jvalue_ref value = NULL;
+	int64_t result = -1;
+
+	g_assert_true(jobject_get_exists(tower, j_cstr_to_buffer(name), &value));
+	g_assert_cmpint(jnumber_get_i64(value, &result), ==, CONV_OK);
+	return result;
+}
+
+static void assert_one_tower(jvalue_ref reply, const struct telephony_serving_cell *cell)
+{
+	jvalue_ref towers = cell_towers(reply);
+	jvalue_ref tower, value = NULL;
+	bool registered = false;
+	raw_buffer radio;
+
+	g_assert_cmpint(jarray_size(towers), ==, 1);
+	tower = jarray_get(towers, 0);
+
+	g_assert_true(jobject_get_exists(tower, j_cstr_to_buffer("registered"), &value));
+	jboolean_get(value, &registered);
+	g_assert_true(registered);
+
+	g_assert_true(jobject_get_exists(tower, j_cstr_to_buffer("radioType"), &value));
+	radio = jstring_get(value);
+	g_assert_cmpstr(radio.m_str, ==, cell->radio_type);
+	jstring_free_buffer(radio);
+
+	g_assert_cmpint(tower_number(tower, "mobileCountryCode"), ==, cell->mcc);
+	g_assert_cmpint(tower_number(tower, "mobileNetworkCode"), ==, cell->mnc);
+	g_assert_cmpint(tower_number(tower, "locationAreaCode"), ==, cell->area_code);
+	g_assert_cmpint(tower_number(tower, "cellId"), ==, cell->cell_id);
+}
+
+/* Asked once, with a cell and without */
+static void test_cell_info_query(void)
+{
+	struct telephony_service *service = start();
+	LSMessage message = { "{}", false };
+	jvalue_ref reply;
+
+	telephony_service_sim_count_changed_notify(service, 2);
+	sim_info(service, 0, true, "8931000000000000001");
+	sim_info(service, 1, true, "8931000000000000002");
+
+	telephony_service_availability_changed_notify(service, 0, true);
+
+	sim_cell[0] = &vodafone_edge;
+	_service_get_cell_info_cb(service->palmHandle, &message, service);
+	g_assert_cmpint(cell_queries[0], ==, 1);
+	reply = parse_json(last_reply);
+	assert_one_tower(reply, &vodafone_edge);
+	g_assert_false(jobject_containskey(reply, j_cstr_to_buffer("subscribed")));
+	j_release(&reply);
+	g_assert_cmpuint(subscribed->len, ==, 0);
+
+	/* the cell id beyond 16 bits that LTE has comes through whole */
+	sim_cell[0] = &lte_cell;
+	_service_get_cell_info_cb(service->palmHandle, &message, service);
+	reply = parse_json(last_reply);
+	assert_one_tower(reply, &lte_cell);
+	j_release(&reply);
+
+	/* registered on no cell: an empty list, not an error */
+	sim_cell[0] = NULL;
+	_service_get_cell_info_cb(service->palmHandle, &message, service);
+	reply = parse_json(last_reply);
+	g_assert_cmpint(jarray_size(cell_towers(reply)), ==, 0);
+	j_release(&reply);
+
+	telephony_service_free(service);
+}
+
+/* The location service subscribes, and hears the cell change */
+static void test_cell_info_subscription(void)
+{
+	struct telephony_service *service = start();
+	LSMessage message = { "{\"subscribe\":true}", true };
+	jvalue_ref reply;
+
+	telephony_service_sim_count_changed_notify(service, 2);
+	sim_info(service, 0, true, "8931000000000000001");
+	sim_info(service, 1, true, "8931000000000000002");
+	telephony_service_availability_changed_notify(service, 0, true);
+
+	sim_cell[0] = &vodafone_edge;
+	_service_get_cell_info_cb(service->palmHandle, &message, service);
+	g_assert_cmpint(cell_queries[0], ==, 1);
+	reply = parse_json(last_reply);
+	assert_one_tower(reply, &vodafone_edge);
+	g_assert_true(jobject_containskey(reply, j_cstr_to_buffer("subscribed")));
+	j_release(&reply);
+	g_assert_cmpuint(subscribed->len, ==, 1);
+	g_assert_cmpstr(g_ptr_array_index(subscribed, 0), ==, "/getCellInfo");
+
+	/* a handover: both the SIM's and the voice SIM's subscribers hear it */
+	telephony_service_serving_cell_changed_notify(service, 0, &lte_cell);
+	reply = last_post("/getCellInfo");
+	assert_one_tower(reply, &lte_cell);
+	j_release(&reply);
+	reply = last_post("/getCellInfo/0");
+	assert_one_tower(reply, &lte_cell);
+	j_release(&reply);
+
+	/* coverage lost */
+	telephony_service_serving_cell_changed_notify(service, 0, NULL);
+	reply = last_post("/getCellInfo");
+	g_assert_cmpint(jarray_size(cell_towers(reply)), ==, 0);
+	j_release(&reply);
+
+	/* SIM 2's cell is not what a client of the voice SIM hears */
+	telephony_service_serving_cell_changed_notify(service, 1, &vodafone_edge);
+	reply = last_post("/getCellInfo");
+	g_assert_cmpint(jarray_size(cell_towers(reply)), ==, 0);
+	j_release(&reply);
+	reply = last_post("/getCellInfo/1");
+	assert_one_tower(reply, &vodafone_edge);
+	j_release(&reply);
+
+	/* nor anything for a SIM that is not there */
+	telephony_service_serving_cell_changed_notify(service, 5, &vodafone_edge);
+	g_assert_cmpuint(post_count("/getCellInfo/5"), ==, 0);
+
+	telephony_service_free(service);
+}
+
+/* Subscribed while the backend is still coming up: an empty answer, no
+ * question to the modem, and the first cell when it comes */
+static void test_cell_info_before_ready(void)
+{
+	struct telephony_service *service = start();
+	LSMessage message = { "{\"subscribe\":true}", true };
+	jvalue_ref reply;
+
+	telephony_service_sim_count_changed_notify(service, 2);
+
+	sim_cell[0] = &vodafone_edge;
+	_service_get_cell_info_cb(service->palmHandle, &message, service);
+	g_assert_cmpint(cell_queries[0], ==, 0);
+	reply = parse_json(last_reply);
+	g_assert_cmpint(jarray_size(cell_towers(reply)), ==, 0);
+	j_release(&reply);
+	g_assert_cmpuint(subscribed->len, ==, 1);
+
+	telephony_service_serving_cell_changed_notify(service, 0, &vodafone_edge);
+	reply = last_post("/getCellInfo");
+	assert_one_tower(reply, &vodafone_edge);
+	j_release(&reply);
+
+	telephony_service_free(service);
+}
+
+/* A driver that cannot name its cell */
+static void test_cell_info_not_implemented(void)
+{
+	struct telephony_service *service;
+	LSMessage message = { "{\"subscribe\":true}", true };
+
+	driver.serving_cell_query = NULL;
+	service = start();
+	telephony_service_sim_count_changed_notify(service, 2);
+	sim_info(service, 0, true, "8931000000000000001");
+
+	g_test_expect_message(G_LOG_DOMAIN, G_LOG_LEVEL_WARNING, "*getCellInfo*");
+	_service_get_cell_info_cb(service->palmHandle, &message, service);
+	g_test_assert_expected_messages();
+	g_assert_nonnull(last_reply);
+	g_assert_nonnull(strstr(last_reply, "\"returnValue\":false"));
+	g_assert_cmpuint(subscribed->len, ==, 0);
+
+	telephony_service_free(service);
+	driver.serving_cell_query = driver_serving_cell_query;
+}
+
 int main(int argc, char **argv)
 {
 	int ret;
@@ -609,6 +854,10 @@ int main(int argc, char **argv)
 	g_test_add_func("/telephonyservice-net/voice-sim-set", test_voice_sim_set);
 	g_test_add_func("/telephonyservice-net/driver-fails", test_driver_fails);
 	g_test_add_func("/telephonyservice-net/driver-without-query", test_driver_without_query);
+	g_test_add_func("/telephonyservice-net/cell-info-query", test_cell_info_query);
+	g_test_add_func("/telephonyservice-net/cell-info-subscription", test_cell_info_subscription);
+	g_test_add_func("/telephonyservice-net/cell-info-before-ready", test_cell_info_before_ready);
+	g_test_add_func("/telephonyservice-net/cell-info-not-implemented", test_cell_info_not_implemented);
 
 	ret = g_test_run();
 
