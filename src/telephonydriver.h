@@ -167,6 +167,21 @@ struct telephony_cell_signal {
 	double sinr;
 };
 
+/*
+ * The cell the modem is registered on, as a network location service such
+ * as beaconDB or Google's geolocation API wants it to estimate a position.
+ */
+struct telephony_serving_cell {
+	/* "gsm", "wcdma", "lte" or "nr" */
+	const gchar *radio_type;
+	int mcc;
+	int mnc;
+	/* LAC on GSM and WCDMA, TAC on LTE and NR */
+	unsigned int area_code;
+	/* CI, UTRAN CI (RNC id and CI) or E-UTRAN CI */
+	unsigned int cell_id;
+};
+
 struct telephony_platform_info {
 	enum telephony_platform_type platform_type;
 	const gchar *imei;
@@ -258,6 +273,9 @@ typedef int (*telephony_signal_strength_query_cb)(const struct telephony_error* 
 /* The cells the SIM's modem is registered on, count of them */
 typedef int (*telephony_cell_info_query_cb)(const struct telephony_error* error, const struct telephony_cell_signal *cells,
 											unsigned int count, void *data);
+/* cell is NULL while the modem is registered on no cell it can name */
+typedef int (*telephony_serving_cell_query_cb)(const struct telephony_error *error,
+											  const struct telephony_serving_cell *cell, void *data);
 typedef int (*telephony_pin_status_query_cb)(const struct telephony_error* error, struct telephony_pin_status *status, void *data);
 typedef int (*telephony_network_list_query_cb)(const struct telephony_error* error, GList *networks, void *data);
 typedef int (*telephony_platform_query_cb)(const struct telephony_error* error, struct telephony_platform_info *platform_info, void *data);
@@ -311,6 +329,7 @@ struct telephony_driver {
 	void (*network_status_query)(struct telephony_service *service, int sim_id, telephony_network_status_query_cb cb, void *data);
 	void (*signal_strength_query)(struct telephony_service *service, int sim_id, telephony_signal_strength_query_cb cb, void *data);
 	void (*cell_info_query)(struct telephony_service *service, int sim_id, telephony_cell_info_query_cb cb, void *data);
+	void (*serving_cell_query)(struct telephony_service *service, int sim_id, telephony_serving_cell_query_cb cb, void *data);
 	void (*network_list_query)(struct telephony_service *service, int sim_id, telephony_network_list_query_cb cb, void *data);
 	void (*network_list_query_cancel)(struct telephony_service *service, int sim_id, telephony_result_cb cb, void *data);
 	void (*network_set)(struct telephony_service *service, int sim_id, bool automatic, const char *id, telephony_result_cb cb, void *data);

@@ -75,6 +75,11 @@ struct ofono_sim_data {
 	bool power_set_pending;
 	bool power_target;
 	GCancellable *network_scan_cancellable;
+	/* the serving cell getCellInfo subscribers last heard */
+	bool cell_reported;
+	struct telephony_serving_cell reported_cell;
+	/* pending report of the serving cell, once its properties settle */
+	guint cell_notify_timeout;
 };
 
 struct ofono_data {
@@ -706,6 +711,87 @@ void ofono_cell_info_query_cells(struct telephony_service *service, int sim_id, 
 	ofono_cell_info_query(od->cellinfo, cell_info_query_cb, cqd);
 }
 
+/* The cell od's modem is registered on; false while it names none */
+static bool retrieve_serving_cell(struct ofono_sim_data *od, struct telephony_serving_cell *cell)
+{
+	if (!od->netreg)
+		return false;
+
+	return ofono_serving_cell_from_registration(ofono_network_registration_get_status(od->netreg),
+												ofono_network_registration_get_technology(od->netreg),
+												ofono_network_registration_get_mcc(od->netreg),
+												ofono_network_registration_get_mnc(od->netreg),
+												ofono_network_registration_get_location_area_code(od->netreg),
+												ofono_network_registration_get_cell_id(od->netreg),
+												cell);
+}
+
+void ofono_serving_cell_query(struct telephony_service *service, int sim_id,
+							  telephony_serving_cell_query_cb cb, void *data)
+{
+	struct ofono_sim_data *od = get_sim_data(service, sim_id);
+	struct telephony_serving_cell cell;
+
+	if (!od) {
+		struct telephony_error nosim = { .code = TELEPHONY_ERROR_NOT_AVAILABLE };
+		cb(&nosim, NULL, data);
+		return;
+	}
+
+	cb(NULL, retrieve_serving_cell(od, &cell) ? &cell : NULL, data);
+}
+
+static bool same_serving_cell(const struct telephony_serving_cell *a, const struct telephony_serving_cell *b)
+{
+	return g_strcmp0(a->radio_type, b->radio_type) == 0 && a->mcc == b->mcc && a->mnc == b->mnc &&
+		a->area_code == b->area_code && a->cell_id == b->cell_id;
+}
+
+/* Tell getCellInfo subscribers of the serving cell, if it is not the one
+ * they last heard */
+static void notify_serving_cell(struct ofono_sim_data *od)
+{
+	struct telephony_serving_cell cell;
+	bool have_cell = retrieve_serving_cell(od, &cell);
+
+	if (have_cell == od->cell_reported &&
+		(!have_cell || same_serving_cell(&cell, &od->reported_cell)))
+		return;
+
+	od->cell_reported = have_cell;
+	if (have_cell)
+		od->reported_cell = cell;
+
+	telephony_service_serving_cell_changed_notify(od->service, od->sim_id, have_cell ? &cell : NULL);
+}
+
+/*
+ * oFono reports a cell one property at a time: on start CellId can come
+ * before LocationAreaCode, in a handover LocationAreaCode, CellId and
+ * Technology follow each other. Told at each step, a subscriber hears cells
+ * that never were, such as the new cell id with the old area code, and the
+ * location service, which only looks again when the cell id changes, would
+ * keep that one. So report the cell once its properties have been quiet for
+ * a moment.
+ */
+#define CELL_NOTIFY_SETTLE_MS 500
+
+static gboolean serving_cell_settled_cb(gpointer user_data)
+{
+	struct ofono_sim_data *od = user_data;
+
+	od->cell_notify_timeout = 0;
+	notify_serving_cell(od);
+	return G_SOURCE_REMOVE;
+}
+
+static void schedule_serving_cell_notify(struct ofono_sim_data *od)
+{
+	if (od->cell_notify_timeout)
+		g_source_remove(od->cell_notify_timeout);
+	od->cell_notify_timeout = g_timeout_add(CELL_NOTIFY_SETTLE_MS, serving_cell_settled_cb, od);
+}
+
 static void network_prop_changed_cb(const gchar *name, void *data)
 {
 	struct ofono_sim_data *od = data;
@@ -720,6 +806,11 @@ static void network_prop_changed_cb(const gchar *name, void *data)
 		strength = ofono_network_registration_get_strength(od->netreg);
 		telephony_service_signal_strength_changed_notify(od->service, od->sim_id, convert_strength_to_bars(strength));
 	}
+
+	if (g_str_equal(name, "Status") || g_str_equal(name, "Technology") ||
+		g_str_equal(name, "CellId") || g_str_equal(name, "LocationAreaCode") ||
+		g_str_equal(name, "MobileCountryCode") || g_str_equal(name, "MobileNetworkCode"))
+		schedule_serving_cell_notify(od);
 }
 
 /* Registered with IMS for voice or not any more, over Wi-Fi or not: the
@@ -1466,6 +1557,8 @@ static void notify_no_network_registration(struct ofono_sim_data *od)
 	/* notify possible network status subscribers about us having no connectivity
 	 * anymore; IMS, over Wi-Fi, may still be there */
 	notify_network_status(od);
+	/* and getCellInfo subscribers about the cell it no longer names */
+	schedule_serving_cell_notify(od);
 }
 
 /* ------------------------------------------------------------------------
@@ -2008,6 +2101,11 @@ static void sim_data_detach(struct ofono_sim_data *od)
 {
 	free_used_instances(od);
 
+	if (od->cell_notify_timeout) {
+		g_source_remove(od->cell_notify_timeout);
+		od->cell_notify_timeout = 0;
+	}
+
 	if (od->network_scan_cancellable) {
 		g_cancellable_cancel(od->network_scan_cancellable);
 		g_object_unref(od->network_scan_cancellable);
@@ -2219,6 +2317,7 @@ struct telephony_driver ofono_telephony_driver = {
 	.network_status_query = ofono_network_status_query,
 	.signal_strength_query = ofono_signal_strength_query,
 	.cell_info_query = ofono_cell_info_query_cells,
+	.serving_cell_query = ofono_serving_cell_query,
 	.network_list_query = ofono_network_list_query,
 	.network_list_query_cancel = ofono_network_list_query_cancel,
 	.network_id_query = ofono_network_id_query,

@@ -141,3 +141,78 @@ enum wan_network_type select_wan_network_type(enum ofono_connection_bearer beare
 
 	return convert_ofono_connection_bearer_to_wan_network_type(bearer);
 }
+
+const char* ofono_network_technology_to_radio_type(enum ofono_network_technology technology)
+{
+	switch (technology) {
+	case OFONO_NETWORK_TECHNOLOGY_GSM:
+	case OFONO_NETWORK_TECHNOLOGY_EDGE:
+		return "gsm";
+	case OFONO_NETWORK_TECHNOLOGY_UMTS:
+	case OFONO_NETWORK_TECHNOLOGY_HSPA:
+		return "wcdma";
+	case OFONO_NETWORK_TECHNOLOGY_LTE:
+		return "lte";
+	case OFONO_NETWORK_TECHNOLOGY_NR:
+		return "nr";
+	default:
+		return NULL;
+	}
+}
+
+bool ofono_parse_mobile_code(const char *code, int *value)
+{
+	int result = 0;
+	size_t n;
+
+	if (!code || !value)
+		return false;
+
+	for (n = 0; code[n]; n++) {
+		if (n >= 3 || !g_ascii_isdigit(code[n]))
+			return false;
+		result = result * 10 + (code[n] - '0');
+	}
+
+	if (n == 0)
+		return false;
+
+	*value = result;
+	return true;
+}
+
+bool ofono_serving_cell_from_registration(enum ofono_network_status status,
+										  enum ofono_network_technology technology,
+										  const char *mcc, const char *mnc,
+										  unsigned int area_code, unsigned int cell_id,
+										  struct telephony_serving_cell *cell)
+{
+	const char *radio_type;
+	int mcc_value;
+	int mnc_value;
+
+	if (!cell)
+		return false;
+
+	if (status != OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED &&
+		status != OFONO_NETWORK_REGISTRATION_STATUS_ROAMING)
+		return false;
+
+	radio_type = ofono_network_technology_to_radio_type(technology);
+	if (!radio_type)
+		return false;
+
+	if (!ofono_parse_mobile_code(mcc, &mcc_value) || mcc_value == 0 ||
+		!ofono_parse_mobile_code(mnc, &mnc_value))
+		return false;
+
+	if (cell_id == 0 || cell_id == 0xFFFFFFFFu)
+		return false;
+
+	cell->radio_type = radio_type;
+	cell->mcc = mcc_value;
+	cell->mnc = mnc_value;
+	cell->area_code = area_code;
+	cell->cell_id = cell_id;
+	return true;
+}

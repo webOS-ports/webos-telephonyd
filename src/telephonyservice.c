@@ -55,6 +55,7 @@ bool _service_fdn_status_query_cb(LSHandle *handle, LSMessage *message, void *us
 bool _service_signal_strength_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_network_status_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_cell_info_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
+bool _service_get_cell_info_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_network_list_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_network_list_query_cancel_cb(LSHandle *handle, LSMessage *message, void *user_data);
 bool _service_network_id_query_cb(LSHandle *handle, LSMessage *message, void *user_data);
@@ -99,6 +100,7 @@ static LSMethod _telephony_service_methods[]  = {
 	{ "signalStrengthQuery", _service_signal_strength_query_cb },
 	{ "networkStatusQuery", _service_network_status_query_cb },
 	{ "cellInfoQuery", _service_cell_info_query_cb, LUNA_METHOD_FLAGS_NONE },
+	{ "getCellInfo", _service_get_cell_info_cb, LUNA_METHOD_FLAGS_NONE },
 	{ "networkListQuery", _service_network_list_query_cb },
 	{ "networkListQueryCancel", _service_network_list_query_cancel_cb },
 	{ "networkIdQuery", _service_network_id_query_cb },

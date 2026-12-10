@@ -37,6 +37,7 @@
 #include "ofonoconnectionmanager.h"
 #include "ofononetworkregistration.h"
 #include "wandriver.h"
+#include "telephonydriver.h"
 
 enum ofono_network_technology parse_ofono_network_technology(const char *technology);
 enum ofono_connection_bearer parse_ofono_connection_bearer(const char *bearer);
@@ -50,5 +51,27 @@ enum wan_network_type convert_ofono_network_technology_to_wan_network_type(enum 
 /* The network type for a data bearer and the registered technology */
 enum wan_network_type select_wan_network_type(enum ofono_connection_bearer bearer,
 											  enum ofono_network_technology technology);
+
+/*
+ * The radio type a geolocation request names a cell with: "gsm" for GSM and
+ * EDGE, "wcdma" for UMTS and HSPA, "lte", "nr"; NULL for none.
+ */
+const char* ofono_network_technology_to_radio_type(enum ofono_network_technology technology);
+
+/* A mobile country or network code, "204" or "04", as a number: false for
+ * none, an empty one, or anything but one to three digits */
+bool ofono_parse_mobile_code(const char *code, int *value);
+
+/*
+ * The cell a registration names, for a location service: false, and cell
+ * left alone, unless the modem is registered (home or roaming) on a known
+ * technology, with a country and network code and a cell id. oFono leaves
+ * CellId at 0 while it has none; 0xFFFFFFFF is the "unknown" some RILs send.
+ */
+bool ofono_serving_cell_from_registration(enum ofono_network_status status,
+										  enum ofono_network_technology technology,
+										  const char *mcc, const char *mnc,
+										  unsigned int area_code, unsigned int cell_id,
+										  struct telephony_serving_cell *cell);
 
 #endif

@@ -21,6 +21,8 @@
  * type, including 5G: "nr" from ofono, "5g" towards the status bar.
  */
 
+#include <string.h>
+
 #include <glib.h>
 
 #include "ofonotechnology.h"
@@ -94,6 +96,94 @@ static void test_select_with_data(void)
 					==, WAN_NETWORK_TYPE_HSDPA);
 }
 
+static void test_radio_type(void)
+{
+	g_assert_cmpstr(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_GSM), ==, "gsm");
+	g_assert_cmpstr(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_EDGE), ==, "gsm");
+	g_assert_cmpstr(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_UMTS), ==, "wcdma");
+	g_assert_cmpstr(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_HSPA), ==, "wcdma");
+	g_assert_cmpstr(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_LTE), ==, "lte");
+	g_assert_cmpstr(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_NR), ==, "nr");
+	g_assert_null(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_UNKNOWN));
+	g_assert_null(ofono_network_technology_to_radio_type(OFONO_NETWORK_TECHNOLOGY_MAX));
+}
+
+static void test_parse_mobile_code(void)
+{
+	int value = -1;
+
+	g_assert_true(ofono_parse_mobile_code("204", &value));
+	g_assert_cmpint(value, ==, 204);
+	/* oFono's MNC keeps its leading zero */
+	g_assert_true(ofono_parse_mobile_code("04", &value));
+	g_assert_cmpint(value, ==, 4);
+	g_assert_true(ofono_parse_mobile_code("0", &value));
+	g_assert_cmpint(value, ==, 0);
+
+	value = 77;
+	g_assert_false(ofono_parse_mobile_code("", &value));
+	g_assert_false(ofono_parse_mobile_code(NULL, &value));
+	g_assert_false(ofono_parse_mobile_code("2044", &value));
+	g_assert_false(ofono_parse_mobile_code("20a", &value));
+	g_assert_false(ofono_parse_mobile_code("-4", &value));
+	g_assert_false(ofono_parse_mobile_code(" 4", &value));
+	g_assert_cmpint(value, ==, 77);
+	g_assert_false(ofono_parse_mobile_code("204", NULL));
+}
+
+static void test_serving_cell(void)
+{
+	struct telephony_serving_cell cell;
+	struct telephony_serving_cell untouched;
+
+	/* the Q25's: Vodafone NL over EDGE */
+	g_assert_true(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_EDGE, "204", "04", 201, 3498, &cell));
+	g_assert_cmpstr(cell.radio_type, ==, "gsm");
+	g_assert_cmpint(cell.mcc, ==, 204);
+	g_assert_cmpint(cell.mnc, ==, 4);
+	g_assert_cmpuint(cell.area_code, ==, 201);
+	g_assert_cmpuint(cell.cell_id, ==, 3498);
+
+	/* roaming is registered too; an LTE E-UTRAN cell id is 28 bits */
+	g_assert_true(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_ROAMING,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "262", "01", 0xfffd, 0x0fffffffu, &cell));
+	g_assert_cmpstr(cell.radio_type, ==, "lte");
+	g_assert_cmpuint(cell.cell_id, ==, 0x0fffffffu);
+
+	memset(&untouched, 0x5a, sizeof(untouched));
+	cell = untouched;
+
+	/* not registered */
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_SEARCHING,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 3498, &cell));
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_UNREGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 3498, &cell));
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_DENIED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 3498, &cell));
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_UNKNOWN,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 3498, &cell));
+	/* a technology there is no radio type for */
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_UNKNOWN, "204", "04", 201, 3498, &cell));
+	/* no or a broken country or network code; MCC 0 is no country */
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, NULL, "04", 201, 3498, &cell));
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "", 201, 3498, &cell));
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "000", "04", 201, 3498, &cell));
+	/* no cell id yet, or the RIL's "unknown" */
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 0, &cell));
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 0xFFFFFFFFu, &cell));
+	g_assert_cmpmem(&cell, sizeof(cell), &untouched, sizeof(untouched));
+
+	g_assert_false(ofono_serving_cell_from_registration(OFONO_NETWORK_REGISTRATION_STATUS_REGISTERED,
+		OFONO_NETWORK_TECHNOLOGY_LTE, "204", "04", 201, 3498, NULL));
+}
+
 int main(int argc, char **argv)
 {
 	g_test_init(&argc, &argv, NULL);
@@ -103,6 +193,9 @@ int main(int argc, char **argv)
 	g_test_add_func("/ofonotechnology/parse-bearer", test_parse_bearer);
 	g_test_add_func("/ofonotechnology/select-without-data", test_select_without_data);
 	g_test_add_func("/ofonotechnology/select-with-data", test_select_with_data);
+	g_test_add_func("/ofonotechnology/radio-type", test_radio_type);
+	g_test_add_func("/ofonotechnology/parse-mobile-code", test_parse_mobile_code);
+	g_test_add_func("/ofonotechnology/serving-cell", test_serving_cell);
 
 	return g_test_run();
 }
