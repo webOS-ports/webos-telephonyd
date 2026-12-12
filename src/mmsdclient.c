@@ -232,7 +232,10 @@ static void on_signal(GDBusConnection *conn, const gchar *sender, const gchar *o
 			return;
 
 		g_variant_get(parameters, "(&sv)", &name, &value);
-		if (strcmp(name, "Status") == 0 && g_variant_classify(value) == G_VARIANT_CLASS_STRING &&
+		/* mmsd-tng calls it "status" here (and "Status" in the message's
+		 * properties); the old mmsd "Status" in both */
+		if ((strcmp(name, "status") == 0 || strcmp(name, "Status") == 0) &&
+		    g_variant_classify(value) == G_VARIANT_CLASS_STRING &&
 		    client->callbacks.message_status)
 			client->callbacks.message_status(client, object_path, g_variant_get_string(value, NULL),
 			                                 client->user_data);

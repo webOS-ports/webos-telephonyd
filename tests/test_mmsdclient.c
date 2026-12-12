@@ -360,6 +360,13 @@ static void test_signals(void)
 	g_assert_true(fake_wait(status_count, GUINT_TO_POINTER(1)));
 	g_assert_cmpstr(g_ptr_array_index(rec.statuses, 0), ==, "/org/ofono/mms/001010000000001/new1 read");
 
+	/* the old mmsd spelt it "Status": still taken */
+	g_dbus_connection_emit_signal(fake.conn, NULL, "/org/ofono/mms/001010000000001/new1", "org.ofono.mms.Message",
+	                              "PropertyChanged", g_variant_new("(sv)", "Status", g_variant_new_string("sent")),
+	                              NULL);
+	g_assert_true(fake_wait(status_count, GUINT_TO_POINTER(2)));
+	g_assert_cmpstr(g_ptr_array_index(rec.statuses, 1), ==, "/org/ofono/mms/001010000000001/new1 sent");
+
 	/* somebody else on the bus claims a message was sent: not mmsd, not taken */
 	other = g_dbus_connection_new_for_address_sync(g_getenv("DBUS_SYSTEM_BUS_ADDRESS"),
 	                                               G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
@@ -372,7 +379,7 @@ static void test_signals(void)
 	                                                   "/org/ofono/mms/001010000000001/spoof"), NULL);
 	g_dbus_connection_flush_sync(other, NULL, NULL);
 	fake_settle();
-	g_assert_cmpuint(rec.statuses->len, ==, 1);
+	g_assert_cmpuint(rec.statuses->len, ==, 2);
 	g_assert_cmpuint(rec.added->len, ==, 2);
 	g_dbus_connection_close_sync(other, NULL, NULL);
 	g_object_unref(other);

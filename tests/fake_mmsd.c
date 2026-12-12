@@ -331,7 +331,7 @@ void fake_mmsd_emit_status(struct fake_mmsd *fake, GDBusConnection *from, const 
                            const char *status)
 {
 	g_dbus_connection_emit_signal(from ? from : fake->conn, NULL, message_path, "org.ofono.mms.Message",
-	                              "PropertyChanged", g_variant_new("(sv)", "Status", g_variant_new_string(status)),
+	                              "PropertyChanged", g_variant_new("(sv)", "status", g_variant_new_string(status)),
 	                              NULL);
 	g_dbus_connection_flush_sync(from ? from : fake->conn, NULL, NULL);
 }
