@@ -655,6 +655,23 @@ static void message_sent(struct telephony_mms *mms, const char *message_path)
 	g_free(uuid);
 }
 
+/* mmsd-tng gave up on a message for good (the MMSC refused it, or every
+ * attempt failed) and won't send it again: also when the time-out has
+ * already passed or went with a restart of ours */
+static void message_failed(struct telephony_mms *mms, const char *message_path)
+{
+	gchar *uuid = mms_path_basename(message_path);
+
+	if (!uuid)
+		return;
+
+	g_hash_table_remove(mms->timeouts, uuid);
+	set_status(mms, NULL, uuid, "failed", MMS_ERR_NETWORK);
+	/* the record has it all, and the user sends it again from there */
+	mmsd_client_delete_message(mms->client, message_path);
+	g_free(uuid);
+}
+
 static void message_status(struct mmsd_client *client, const char *message_path, const char *status,
                            gpointer user_data)
 {
@@ -663,6 +680,10 @@ static void message_status(struct mmsd_client *client, const char *message_path,
 
 	if (strcmp(status, "sent") == 0) {
 		message_sent(mms, message_path);
+		return;
+	}
+	if (strcmp(status, "sending_failed") == 0) {
+		message_failed(mms, message_path);
 		return;
 	}
 
@@ -962,6 +983,9 @@ static void message_added(struct mmsd_client *client, const char *service_path, 
 	else if (strcmp(status, "sent") == 0)
 		/* sent while we were not listening */
 		message_sent(mms, message_path);
+	else if (strcmp(status, "sending_failed") == 0)
+		/* given up on while we were not listening */
+		message_failed(mms, message_path);
 }
 
 /* ------------------------------------------------------------------------

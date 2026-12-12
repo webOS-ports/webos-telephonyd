@@ -706,6 +706,54 @@ static void test_timeout_and_draft(void)
 	teardown();
 }
 
+static void test_sending_failed(void)
+{
+	gchar *uuid;
+
+	start_with_service(600);
+
+	/* mmsd-tng gives up on it: failed at once, not after the time-out */
+	run_activity("[{\"_id\":\"f1\",\"to\":[{\"addr\":\"112\"}],\"messageText\":\"x\"}]");
+	expect_merge("f1", NULL, "sending", NULL);
+	g_assert_true(fake_wait(sends_reached, GUINT_TO_POINTER(1)));
+	uuid = g_path_get_basename(fake.last_message);
+	expect_merge("f1", uuid, "sending", NULL);
+	fake_mmsd_emit_status(&fake, NULL, fake.last_message, "sending_failed");
+	expect_merge(NULL, uuid, "failed", "mmsErrorNetwork");
+	/* and mmsd's copy goes, as for a sent one */
+	g_assert_true(fake_wait(deleted_reached, GUINT_TO_POINTER(1)));
+	g_assert_cmpstr(g_ptr_array_index(fake.deleted, 0), ==, fake.last_message);
+	g_free(uuid);
+	fake_settle();
+	g_assert_cmpuint(count_calls("com.palm.db/merge"), ==, 0);
+	teardown();
+
+	/* also when the time-out has already marked it */
+	start_with_service(1);
+	run_activity("[{\"_id\":\"f2\",\"to\":[{\"addr\":\"112\"}],\"messageText\":\"y\"}]");
+	expect_merge("f2", NULL, "sending", NULL);
+	g_assert_true(fake_wait(sends_reached, GUINT_TO_POINTER(1)));
+	uuid = g_path_get_basename(fake.last_message);
+	expect_merge("f2", uuid, "sending", NULL);
+	expect_merge(NULL, uuid, "failed", "mmsErrorNetwork");
+	fake_mmsd_emit_status(&fake, NULL, fake.last_message, "sending_failed");
+	expect_merge(NULL, uuid, "failed", "mmsErrorNetwork");
+	g_assert_true(fake_wait(deleted_reached, GUINT_TO_POINTER(1)));
+	g_free(uuid);
+	teardown();
+
+	/* and when mmsd gave up while we were not running: found when we start */
+	fake_mmsd_own(&fake);
+	fake_mmsd_add_service(&fake, IMSI, FALSE);
+	fake_mmsd_store_message(&fake, "/org/ofono/mms/" IMSI, "/org/ofono/mms/" IMSI "/gaveup1",
+	                        g_variant_new_parsed("{'Status': <'sending_failed'>}"));
+	setup(600);
+	expect_merge(NULL, "gaveup1", "failed", "mmsErrorNetwork");
+	g_assert_true(fake_wait(deleted_reached, GUINT_TO_POINTER(1)));
+	g_assert_cmpstr(g_ptr_array_index(fake.deleted, 0), ==, "/org/ofono/mms/" IMSI "/gaveup1");
+	teardown();
+}
+
 static void test_no_service(void)
 {
 	LSMessage *m;
@@ -1121,6 +1169,7 @@ int main(int argc, char **argv)
 	g_test_add_func("/telephonyservice_mms/send-too-large", test_send_too_large);
 	g_test_add_func("/telephonyservice_mms/one-at-a-time", test_one_at_a_time);
 	g_test_add_func("/telephonyservice_mms/timeout-and-draft", test_timeout_and_draft);
+	g_test_add_func("/telephonyservice_mms/sending-failed", test_sending_failed);
 	g_test_add_func("/telephonyservice_mms/no-service", test_no_service);
 	g_test_add_func("/telephonyservice_mms/shutdown-while-sending", test_shutdown_while_sending);
 	g_test_add_func("/telephonyservice_mms/receive", test_receive);
