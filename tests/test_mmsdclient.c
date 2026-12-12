@@ -252,6 +252,7 @@ static void test_send(void)
 	const char *service;
 	GVariantIter *to_iter, *att_iter;
 	const char *smil, *s, *id, *ct, *file;
+	GVariant *options;
 	gchar *remote;
 
 	reset_fake();
@@ -273,8 +274,10 @@ static void test_send(void)
 
 	/* exactly what mmsd's send_message_get_args reads */
 	g_assert_cmpuint(fake.sends, ==, 1);
-	g_assert_cmpstr(g_variant_get_type_string(fake.last_send), ==, "(assa(sss))");
-	g_variant_get(fake.last_send, "(as&sa(sss))", &to_iter, &smil, &att_iter);
+	g_assert_cmpstr(g_variant_get_type_string(fake.last_send), ==, "(asva(sss))");
+	g_variant_get(fake.last_send, "(asva(sss))", &to_iter, &options, &att_iter);
+	g_assert_cmpstr(g_variant_get_type_string(options), ==, "a{sv}");
+	g_assert_true(g_variant_lookup(options, "smil", "&s", &smil));
 	g_assert_true(g_variant_iter_next(to_iter, "&s", &s));
 	g_assert_cmpstr(s, ==, "+31612345678");
 	g_assert_true(g_variant_iter_next(to_iter, "&s", &s));
@@ -290,6 +293,7 @@ static void test_send(void)
 	g_assert_false(g_variant_iter_next(att_iter, "(&s&s&s)", &id, &ct, &file));
 	g_variant_iter_free(to_iter);
 	g_variant_iter_free(att_iter);
+	g_variant_unref(options);
 	g_assert_cmpmem(g_bytes_get_data(g_ptr_array_index(fake.last_send_data, 1), NULL), 6, "\xff\xd8JPEG", 6);
 
 	/* the draft mmsd announces for it reaches us too */
@@ -356,6 +360,13 @@ static void test_signals(void)
 	g_assert_true(fake_wait(status_count, GUINT_TO_POINTER(1)));
 	g_assert_cmpstr(g_ptr_array_index(rec.statuses, 0), ==, "/org/ofono/mms/001010000000001/new1 read");
 
+	/* the old mmsd spelt it "Status": still taken */
+	g_dbus_connection_emit_signal(fake.conn, NULL, "/org/ofono/mms/001010000000001/new1", "org.ofono.mms.Message",
+	                              "PropertyChanged", g_variant_new("(sv)", "Status", g_variant_new_string("sent")),
+	                              NULL);
+	g_assert_true(fake_wait(status_count, GUINT_TO_POINTER(2)));
+	g_assert_cmpstr(g_ptr_array_index(rec.statuses, 1), ==, "/org/ofono/mms/001010000000001/new1 sent");
+
 	/* somebody else on the bus claims a message was sent: not mmsd, not taken */
 	other = g_dbus_connection_new_for_address_sync(g_getenv("DBUS_SYSTEM_BUS_ADDRESS"),
 	                                               G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
@@ -368,7 +379,7 @@ static void test_signals(void)
 	                                                   "/org/ofono/mms/001010000000001/spoof"), NULL);
 	g_dbus_connection_flush_sync(other, NULL, NULL);
 	fake_settle();
-	g_assert_cmpuint(rec.statuses->len, ==, 1);
+	g_assert_cmpuint(rec.statuses->len, ==, 2);
 	g_assert_cmpuint(rec.added->len, ==, 2);
 	g_dbus_connection_close_sync(other, NULL, NULL);
 	g_object_unref(other);

@@ -50,7 +50,7 @@ struct fake_mmsd {
 
 	/* SendMessage */
 	guint sends;
-	GVariant *last_send;		/* (assa(sss)) */
+	GVariant *last_send;		/* (asva(sss)), as mmsd-tng takes it */
 	GPtrArray *last_send_data;	/* GBytes* per attachment, as read at call time */
 	GPtrArray *last_send_modes;	/* GUINT_TO_POINTER(st_mode & 0777) per attachment */
 	gchar *send_error;		/* reply with this error name when set */
@@ -82,7 +82,7 @@ void fake_mmsd_store_message(struct fake_mmsd *fake, const char *service_path, c
 /* MessageAdded on a service; the message object is registered. */
 void fake_mmsd_emit_message_added(struct fake_mmsd *fake, const char *service_path, const char *message_path,
                                   GVariant *props);
-/* PropertyChanged("Status", status) on a message. */
+/* PropertyChanged("status", status) on a message, as mmsd-tng emits it. */
 void fake_mmsd_emit_status(struct fake_mmsd *fake, GDBusConnection *from, const char *message_path,
                            const char *status);
 

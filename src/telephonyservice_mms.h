@@ -25,8 +25,9 @@
  * copies its files into the spool and hands it to mmsd's SendMessage, one
  * message at a time. mmsd's answer gives the message a remoteMessageId; its
  * Status "sent" makes the record "successful", a refusal, mmsd giving up
- * ("draft" again) or no word within the send time-out make it "failed" with
- * an errorCode the app knows.
+ * ("sending_failed" from mmsd-tng, "draft" again from the old mmsd) or no
+ * word within the send time-out make it "failed" with an errorCode the app
+ * knows. Once sent or failed, mmsd's copy is deleted.
  *
  * Receiving: every message mmsd announces with Status "received" (and every
  * one it still holds when it or this daemon starts) has its parts copied out
