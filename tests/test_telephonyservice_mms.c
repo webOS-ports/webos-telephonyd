@@ -512,6 +512,7 @@ static void test_send_and_sent(void)
 	gchar *results;
 	gchar *pic;
 	GVariantIter *to, *att;
+	GVariant *options;
 	const char *smil, *s, *id, *ct, *file;
 	gchar *uuid;
 
@@ -536,7 +537,8 @@ static void test_send_and_sent(void)
 	g_assert_true(fake_wait(sends_reached, GUINT_TO_POINTER(1)));
 
 	/* what mmsd got */
-	g_variant_get(fake.last_send, "(as&sa(sss))", &to, &smil, &att);
+	g_variant_get(fake.last_send, "(asva(sss))", &to, &options, &att);
+	g_assert_true(g_variant_lookup(options, "smil", "&s", &smil));
 	g_assert_true(g_variant_iter_next(to, "&s", &s));
 	g_assert_cmpstr(s, ==, "+31612345678");
 	g_assert_false(g_variant_iter_next(to, "&s", &s));
@@ -552,6 +554,7 @@ static void test_send_and_sent(void)
 	g_assert_false(g_variant_iter_next(att, "(&s&s&s)", &id, &ct, &file));
 	g_variant_iter_free(to);
 	g_variant_iter_free(att);
+	g_variant_unref(options);
 
 	/* the copies it read: the text and the picture, readable by group mmsd only */
 	g_assert_cmpmem(g_bytes_get_data(g_ptr_array_index(fake.last_send_data, 0), NULL),
@@ -788,6 +791,7 @@ static void test_send_fits_pictures(void)
 	GBytes *shot_after;
 	GBytes *photo_after;
 	GVariantIter *to, *att;
+	GVariant *options;
 	const char *smil, *id, *ct, *file;
 	gchar *results;
 	gsize total = 0;
@@ -814,7 +818,8 @@ static void test_send_fits_pictures(void)
 	expect_merge("f1", NULL, "sending", NULL);
 	g_assert_true(fake_wait(sends_reached, GUINT_TO_POINTER(1)));
 
-	g_variant_get(fake.last_send, "(as&sa(sss))", &to, &smil, &att);
+	g_variant_get(fake.last_send, "(asva(sss))", &to, &options, &att);
+	g_assert_true(g_variant_lookup(options, "smil", "&s", &smil));
 	g_assert_true(g_variant_iter_next(att, "(&s&s&s)", &id, &ct, &file));
 	g_assert_cmpstr(ct, ==, "text/plain");
 	g_assert_true(g_variant_iter_next(att, "(&s&s&s)", &id, &ct, &file));
@@ -826,6 +831,7 @@ static void test_send_fits_pictures(void)
 	g_assert_false(g_variant_iter_next(att, "(&s&s&s)", &id, &ct, &file));
 	g_variant_iter_free(to);
 	g_variant_iter_free(att);
+	g_variant_unref(options);
 
 	/* all of it within the size, less what mmsd adds */
 	for (n = 0; n < fake.last_send_data->len; n++)

@@ -50,7 +50,7 @@ struct fake_mmsd {
 
 	/* SendMessage */
 	guint sends;
-	GVariant *last_send;		/* (assa(sss)) */
+	GVariant *last_send;		/* (asva(sss)), as mmsd-tng takes it */
 	GPtrArray *last_send_data;	/* GBytes* per attachment, as read at call time */
 	GPtrArray *last_send_modes;	/* GUINT_TO_POINTER(st_mode & 0777) per attachment */
 	gchar *send_error;		/* reply with this error name when set */
