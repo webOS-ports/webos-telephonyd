@@ -31,7 +31,7 @@ static const gchar fake_xml[] =
 	"  <interface name='org.ofono.mms.Service'>"
 	"    <method name='GetMessages'><arg type='a(oa{sv})' direction='out'/></method>"
 	"    <method name='SendMessage'>"
-	"      <arg type='as' direction='in'/><arg type='s' direction='in'/>"
+	"      <arg type='as' direction='in'/><arg type='v' direction='in'/>"
 	"      <arg type='a(sss)' direction='in'/><arg type='o' direction='out'/>"
 	"    </method>"
 	"    <signal name='MessageAdded'><arg type='o'/><arg type='a{sv}'/></signal>"
@@ -98,8 +98,24 @@ static void service_call(GDBusConnection *conn, const gchar *sender, const gchar
 		g_ptr_array_set_size(fake->last_send_data, 0);
 		g_ptr_array_set_size(fake->last_send_modes, 0);
 
+		/* mmsd-tng takes the SMIL as a string or in an a{sv} of options */
+		{
+			GVariant *options = NULL;
+			gboolean ok;
+
+			g_variant_get(params, "(asva(sss))", NULL, &options, NULL);
+			ok = g_variant_is_of_type(options, G_VARIANT_TYPE_STRING) ||
+			     g_variant_is_of_type(options, G_VARIANT_TYPE("a{sv}"));
+			g_variant_unref(options);
+			if (!ok) {
+				g_dbus_method_invocation_return_dbus_error(inv, "org.freedesktop.DBus.Error.InvalidArgs",
+				                                           "Invalid Arguments!");
+				return;
+			}
+		}
+
 		/* what mmsd does before it answers: read every file */
-		g_variant_get(params, "(assa(sss))", NULL, NULL, &iter);
+		g_variant_get(params, "(asva(sss))", NULL, NULL, &iter);
 		while (g_variant_iter_next(iter, "(&s&s&s)", &id, &ct, &file)) {
 			gchar *data = NULL;
 			gsize len = 0;

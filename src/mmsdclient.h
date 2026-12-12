@@ -80,7 +80,8 @@ const char* mmsd_client_pick_service(struct mmsd_client *client, const char *ide
 typedef void (*mmsd_send_cb)(const char *message_path, const GError *error, gpointer user_data);
 
 /**
- * SendMessage(as recipients, s smil, a(sss) attachments) on a service.
+ * SendMessage(as recipients, v options, a(sss) attachments) on a service,
+ * mmsd-tng's form: options is {"smil": <smil>}.
  * parts are struct mms_send_part* (content id, type and file). The callback
  * runs exactly once, also when the client is freed first (with
  * G_IO_ERROR_CANCELLED).

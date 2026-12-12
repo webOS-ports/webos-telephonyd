@@ -407,6 +407,7 @@ void mmsd_client_send(struct mmsd_client *client, const char *service_path, GPtr
 	struct send_ctx *ctx = g_new0(struct send_ctx, 1);
 	GVariantBuilder to;
 	GVariantBuilder attachments;
+	GVariantBuilder options;
 	guint n;
 
 	ctx->callback = callback;
@@ -430,8 +431,14 @@ void mmsd_client_send(struct mmsd_client *client, const char *service_path, GPtr
 		g_variant_builder_add(&attachments, "(sss)", part->content_id, part->content_type, part->file);
 	}
 
+	/* mmsd-tng's options: the SMIL, in the dictionary form, which also
+	 * carries "Subject" and "DeliveryReport" (the old mmsd took the SMIL
+	 * as a plain string here) */
+	g_variant_builder_init(&options, G_VARIANT_TYPE("a{sv}"));
+	g_variant_builder_add(&options, "{sv}", "smil", g_variant_new_string(smil ? smil : ""));
+
 	g_dbus_connection_call(client->conn, client->owner, service_path, MMSD_SERVICE_INTERFACE, "SendMessage",
-	                       g_variant_new("(assa(sss))", &to, smil ? smil : "", &attachments),
+	                       g_variant_new("(asva(sss))", &to, g_variant_builder_end(&options), &attachments),
 	                       G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, SEND_TIMEOUT_MS,
 	                       client->cancellable, send_done, ctx);
 }
