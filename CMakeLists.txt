@@ -159,6 +159,18 @@ if(WITH_TESTS)
     target_link_libraries(test_ofonophonebook ${GLIB2_LDFLAGS} ${GIO2_LDFLAGS} ${GOBJECT2_LDFLAGS})
     add_test(NAME ofonophonebook COMMAND test_ofonophonebook)
 
+    # The data SIM: which slot counts as holding a SIM, and the SIM manager
+    # proxy against a fake ofono replaying an eSIM profile switch.
+    add_executable(test_datasimcore tests/test_datasimcore.c src/datasimcore.c)
+    target_link_libraries(test_datasimcore ${GLIB2_LDFLAGS})
+    add_test(NAME datasimcore COMMAND test_datasimcore)
+
+    add_executable(test_ofonosimmanager tests/test_ofonosimmanager.c drivers/ofono/ofonosimmanager.c
+                   drivers/ofono/ofonobase.c src/datasimcore.c ${GDBUS_IF_DIR}/ofono-interface.c)
+    target_include_directories(test_ofonosimmanager PRIVATE drivers/ofono)
+    target_link_libraries(test_ofonosimmanager ${GLIB2_LDFLAGS} ${GIO2_LDFLAGS} ${GOBJECT2_LDFLAGS})
+    add_test(NAME ofonosimmanager COMMAND test_ofonosimmanager)
+
     add_executable(test_stkjson tests/test_stkjson.c src/stkjson.c src/stkcore.c)
     target_link_libraries(test_stkjson ${GLIB2_LDFLAGS} ${PBNJSON_C_LDFLAGS})
     add_test(NAME stkjson COMMAND test_stkjson)

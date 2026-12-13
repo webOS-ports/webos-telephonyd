@@ -22,6 +22,7 @@
 
 #include "telephonyservice.h"
 #include "telephonydriver.h"
+#include "datasimcore.h"
 #include "ofonobase.h"
 #include "ofonomanager.h"
 #include "ofonomodem.h"
@@ -2051,7 +2052,6 @@ static void notify_sim_info(struct ofono_sim_data *od)
 
 	info.sim_id = od->sim_id;
 	info.sim_status = determine_sim_status(od);
-	info.present = (od->sim && ofono_sim_manager_get_present(od->sim));
 	info.modem_path = od->modem ? ofono_modem_get_path(od->modem) : NULL;
 	info.powered = od->modem ? (ofono_modem_get_powered(od->modem) &&
 								ofono_modem_get_online(od->modem)) : false;
@@ -2059,6 +2059,8 @@ static void notify_sim_info(struct ofono_sim_data *od)
 	if (od->sim) {
 		info.iccid = ofono_sim_manager_get_card_identifier(od->sim);
 		info.imsi = ofono_sim_manager_get_subscriber_identity(od->sim);
+		info.present = datasim_slot_present(ofono_sim_manager_get_present(od->sim),
+		                                    info.imsi);
 
 		subscriber_numbers = ofono_sim_manager_get_subscriber_numbers(od->sim);
 		if (subscriber_numbers)
@@ -2089,7 +2091,6 @@ void ofono_sim_info_query(struct telephony_service *service, int sim_id,
 
 	info.sim_id = sim_id;
 	info.sim_status = determine_sim_status(od);
-	info.present = (od->sim && ofono_sim_manager_get_present(od->sim));
 	info.modem_path = od->modem ? ofono_modem_get_path(od->modem) : NULL;
 	info.powered = od->modem ? (ofono_modem_get_powered(od->modem) &&
 								ofono_modem_get_online(od->modem)) : false;
@@ -2097,6 +2098,8 @@ void ofono_sim_info_query(struct telephony_service *service, int sim_id,
 	if (od->sim) {
 		info.iccid = ofono_sim_manager_get_card_identifier(od->sim);
 		info.imsi = ofono_sim_manager_get_subscriber_identity(od->sim);
+		info.present = datasim_slot_present(ofono_sim_manager_get_present(od->sim),
+		                                    info.imsi);
 
 		subscriber_numbers = ofono_sim_manager_get_subscriber_numbers(od->sim);
 		if (subscriber_numbers)

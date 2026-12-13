@@ -126,6 +126,16 @@ const gchar* ofono_sim_pin_to_string(enum ofono_sim_pin type)
 	return "invalid";
 }
 
+static void forget_card(struct ofono_sim_manager *sim)
+{
+	g_clear_pointer(&sim->card_identifier, g_free);
+	g_clear_pointer(&sim->subscriber_identity, g_free);
+	g_clear_pointer(&sim->mcc, g_free);
+	g_clear_pointer(&sim->mnc, g_free);
+	g_slist_free_full(sim->subscriber_numbers, g_free);
+	sim->subscriber_numbers = NULL;
+}
+
 static void update_property(const gchar *name, GVariant *value, void *user_data)
 {
 	struct ofono_sim_manager *sim = user_data;
@@ -136,8 +146,14 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 
 	g_message("[SIM:%s] property %s changed", sim->path, name);
 
-	if (g_str_equal(name, "Present"))
+	if (g_str_equal(name, "Present")) {
 		sim->present = g_variant_get_boolean(value);
+
+		/* ofono forgets what it read from a card that goes away but sends
+		 * no signal for that; the next card announces its own values. */
+		if (!sim->present)
+			forget_card(sim);
+	}
 	else if (g_str_equal(name, "PinRequired")) {
 		sim->pin_required = parse_ofono_sim_pin_type(g_variant_get_string(value, NULL));
 	}

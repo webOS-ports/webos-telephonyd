@@ -74,6 +74,10 @@ run_test test_ofonosms "$STUBS" "$TESTS_DIR/test_ofonosms.c" "$TOP_DIR/drivers/o
 	"$TOP_DIR/drivers/ofono/ofonosmshistory.c" "$TOP_DIR/drivers/ofono/ofonomessage.c" \
 	"$TOP_DIR/drivers/ofono/ofonobase.c" "$TOP_DIR/src/timeutils.c" "$BUILD_DIR/ofono-interface.c"
 run_test test_mmscore "" "$TESTS_DIR/test_mmscore.c" "$TOP_DIR/src/mmscore.c" "$TOP_DIR/src/numberutils.c"
+run_test test_datasimcore "" "$TESTS_DIR/test_datasimcore.c" "$TOP_DIR/src/datasimcore.c"
+run_test test_ofonosimmanager "" "$TESTS_DIR/test_ofonosimmanager.c" \
+	"$TOP_DIR/drivers/ofono/ofonosimmanager.c" "$TOP_DIR/drivers/ofono/ofonobase.c" \
+	"$TOP_DIR/src/datasimcore.c" "$BUILD_DIR/ofono-interface.c"
 run_test test_mmsdclient "-I$TESTS_DIR" "$TESTS_DIR/test_mmsdclient.c" "$TESTS_DIR/fake_mmsd.c" \
 	"$TOP_DIR/src/mmsdclient.c" "$TOP_DIR/src/mmscore.c" "$TOP_DIR/src/numberutils.c"
 run_test test_ofonodatasim "" "$TESTS_DIR/test_ofonodatasim.c" "$TOP_DIR/drivers/ofono/ofonodatasim.c"
