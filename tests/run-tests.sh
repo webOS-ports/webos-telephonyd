@@ -68,6 +68,10 @@ run_test test_ratmode "" "$TESTS_DIR/test_ratmode.c" "$TOP_DIR/src/telephonydriv
 run_test test_stkcore "" "$TESTS_DIR/test_stkcore.c" "$TOP_DIR/src/stkcore.c"
 run_test test_ofonostk "$STUBS" "$TESTS_DIR/test_ofonostk.c" "$TOP_DIR/drivers/ofono/ofonostk.c" \
 	"$TOP_DIR/drivers/ofono/ofonobase.c" "$TOP_DIR/src/stkcore.c" "$BUILD_DIR/ofono-interface.c"
+run_test test_datasimcore "" "$TESTS_DIR/test_datasimcore.c" "$TOP_DIR/src/datasimcore.c"
+run_test test_ofonosimmanager "" "$TESTS_DIR/test_ofonosimmanager.c" \
+	"$TOP_DIR/drivers/ofono/ofonosimmanager.c" "$TOP_DIR/drivers/ofono/ofonobase.c" \
+	"$TOP_DIR/src/datasimcore.c" "$BUILD_DIR/ofono-interface.c"
 run_test test_mmscore "" "$TESTS_DIR/test_mmscore.c" "$TOP_DIR/src/mmscore.c"
 run_test test_mmsdclient "-I$TESTS_DIR" "$TESTS_DIR/test_mmsdclient.c" "$TESTS_DIR/fake_mmsd.c" \
 	"$TOP_DIR/src/mmsdclient.c" "$TOP_DIR/src/mmscore.c"

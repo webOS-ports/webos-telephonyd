@@ -19,6 +19,8 @@
 #ifndef OFONO_SIM_MANAGER_H_
 #define OFONO_SIM_MANAGER_H_
 
+#include <stdbool.h>
+
 #include "ofonobase.h"
 
 struct ofono_sim_manager;
