@@ -24,6 +24,7 @@
 
 #include "wanservice.h"
 #include "wandriver.h"
+#include "datasimcore.h"
 
 #include "ofonobase.h"
 #include "ofonomanager.h"
@@ -53,6 +54,10 @@ struct ofono_wan_data {
 	GDBusProxy *connman_manager_proxy;
 	gboolean wan_disabled;
 	gboolean pending_wan_disabled;
+	/* A roam guard asked for while no data connection was there (the data
+	 * SIM still being read, or swapped): applied once one appears. */
+	bool roamguard_deferred;
+	bool deferred_roamguard;
 	gchar *current_service_path;
 	guint current_service_watch;
 	GDBusProxy *current_service_proxy;
@@ -374,22 +379,58 @@ static void apply_pending_roamguard(struct wan_set_request *req)
 		return;
 	}
 
-	if (!od->cm) {
-		g_warning("[WAN] No connection manager to set the roam guard on");
-		finish_set_configuration_error(req, WAN_ERROR_NOT_AVAILABLE);
-		return;
-	}
+	/* Whatever was waiting is overtaken by this request. */
+	od->roamguard_deferred = false;
 
-	/* Guarding against roaming is the opposite of allowing it, so these being
-	 * equal is what says the guard is not applied yet. */
-	if (configuration->roamguard != ofono_connection_manager_get_roaming_allowed(od->cm)) {
+	switch (datasim_roamguard_action(od->cm != NULL, configuration->roamguard,
+									 od->cm && ofono_connection_manager_get_roaming_allowed(od->cm))) {
+	case DATASIM_ROAMGUARD_DEFER:
+		/*
+		 * Answering "not available" here dropped the setting, and the SIM
+		 * that took data a moment later never got it.
+		 */
+		g_message("[WAN] No data connection yet, the roam guard is set once there is one");
+		od->roamguard_deferred = true;
+		od->deferred_roamguard = configuration->roamguard;
+		finish_set_configuration_ok(req);
+		return;
+	case DATASIM_ROAMGUARD_NOTHING:
 		/* Already where the caller wants it. Still an answered request. */
 		finish_set_configuration_ok(req);
 		return;
+	case DATASIM_ROAMGUARD_APPLY:
+		break;
 	}
 
 	ofono_connection_manager_set_roaming_allowed(od->cm, !configuration->roamguard,
 												 roamguard_set_cb, req);
+}
+
+static void deferred_roamguard_set_cb(struct ofono_error *error, void *data)
+{
+	if (error)
+		g_warning("[WAN] Failed to set the roam guard that was waiting for a data connection");
+}
+
+/*
+ * The connection manager reports RoamingAllowed once its properties are read,
+ * so that is when a waiting roam guard can be compared and written.
+ */
+static void apply_deferred_roamguard(struct ofono_wan_data *od)
+{
+	if (!od->roamguard_deferred || !od->cm)
+		return;
+
+	od->roamguard_deferred = false;
+
+	if (datasim_roamguard_action(true, od->deferred_roamguard,
+								 ofono_connection_manager_get_roaming_allowed(od->cm)) !=
+		DATASIM_ROAMGUARD_APPLY)
+		return;
+
+	g_message("[WAN] Setting the roam guard that was waiting for a data connection");
+	ofono_connection_manager_set_roaming_allowed(od->cm, !od->deferred_roamguard,
+												 deferred_roamguard_set_cb, NULL);
 }
 
 void ofono_wan_set_configuration(struct wan_service *service, struct wan_configuration *configuration,
@@ -446,6 +487,9 @@ static void send_status_update_cb(void *data)
 
 static void manager_property_changed_cb(const gchar *name, void *data)
 {
+	if (g_str_equal(name, "RoamingAllowed"))
+		apply_deferred_roamguard(data);
+
 	send_status_update_cb(data);
 }
 

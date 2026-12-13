@@ -126,8 +126,9 @@ if(WITH_TESTS)
     target_link_libraries(test_ofonostk ${GLIB2_LDFLAGS} ${GIO2_LDFLAGS} ${GOBJECT2_LDFLAGS})
     add_test(NAME ofonostk COMMAND test_ofonostk)
 
-    # The data SIM: which slot counts as holding a SIM, and the SIM manager
-    # proxy against a fake ofono replaying an eSIM profile switch.
+    # The data SIM: which slot counts as holding a SIM, the roam guard
+    # decisions, and the SIM manager proxy against a fake ofono replaying an
+    # eSIM profile switch.
     add_executable(test_datasimcore tests/test_datasimcore.c src/datasimcore.c)
     target_link_libraries(test_datasimcore ${GLIB2_LDFLAGS})
     add_test(NAME datasimcore COMMAND test_datasimcore)

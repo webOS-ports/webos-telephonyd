@@ -38,4 +38,21 @@
  */
 bool datasim_slot_present(bool reported_present, const char *imsi);
 
+enum datasim_roamguard_action {
+	/* RoamingAllowed already says what the caller asked for */
+	DATASIM_ROAMGUARD_NOTHING,
+	/* write RoamingAllowed now */
+	DATASIM_ROAMGUARD_APPLY,
+	/* no data connection to write it on yet: keep it for when one appears */
+	DATASIM_ROAMGUARD_DEFER,
+};
+
+/*
+ * What to do with a roam guard the user asked for. The guard is the opposite
+ * of ofono's RoamingAllowed, so the two being equal means it is not applied.
+ */
+enum datasim_roamguard_action datasim_roamguard_action(bool have_connection_manager,
+                                                       bool want_guard,
+                                                       bool roaming_allowed);
+
 #endif
