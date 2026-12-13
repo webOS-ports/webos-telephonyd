@@ -215,12 +215,40 @@ static void update_property(const gchar *name, GVariant *value, void *user_data)
 		sim->prop_changed_cb(name, sim->prop_changed_data);
 }
 
+/* ofono_base calls through void* signatures; calling the generated functions
+ * through a cast pointer would be undefined behaviour (clang's
+ * -fsanitize=function reports it), so go through wrappers of the right type. */
+static void sim_set_property(void *proxy, const gchar *arg_property, GVariant *arg_value,
+                             GCancellable *cancellable, GAsyncReadyCallback callback,
+                             gpointer user_data)
+{
+	ofono_interface_sim_manager_call_set_property(proxy, arg_property, arg_value, cancellable,
+												  callback, user_data);
+}
+
+static gboolean sim_set_property_finish(void *proxy, GAsyncResult *res, GError **error)
+{
+	return ofono_interface_sim_manager_call_set_property_finish(proxy, res, error);
+}
+
+static void sim_get_properties(void *proxy, GCancellable *cancellable, GAsyncReadyCallback callback,
+                               gpointer user_data)
+{
+	ofono_interface_sim_manager_call_get_properties(proxy, cancellable, callback, user_data);
+}
+
+static gboolean sim_get_properties_finish(void *proxy, GVariant **properties, GAsyncResult *res,
+                                          GError **error)
+{
+	return ofono_interface_sim_manager_call_get_properties_finish(proxy, properties, res, error);
+}
+
 struct ofono_base_funcs sim_base_funcs = {
 	.update_property = update_property,
-	.set_property = (ofono_base_set_property_fn) ofono_interface_sim_manager_call_set_property,
-	.set_property_finish = (ofono_base_set_property_finish_fn) ofono_interface_sim_manager_call_set_property_finish,
-	.get_properties = (ofono_base_get_properties_fn) ofono_interface_sim_manager_call_get_properties,
-	.get_properties_finish = (ofono_base_get_properties_finish_fn) ofono_interface_sim_manager_call_get_properties_finish
+	.set_property = sim_set_property,
+	.set_property_finish = sim_set_property_finish,
+	.get_properties = sim_get_properties,
+	.get_properties_finish = sim_get_properties_finish
 };
 
 struct ofono_sim_manager* ofono_sim_manager_create(const gchar *path)
