@@ -22,3 +22,16 @@ bool datasim_slot_present(bool reported_present, const char *imsi)
 {
 	return reported_present || (imsi && imsi[0] != '\0');
 }
+
+enum datasim_roamguard_action datasim_roamguard_action(bool have_connection_manager,
+                                                       bool want_guard,
+                                                       bool roaming_allowed)
+{
+	if (!have_connection_manager)
+		return DATASIM_ROAMGUARD_DEFER;
+
+	if (want_guard != roaming_allowed)
+		return DATASIM_ROAMGUARD_NOTHING;
+
+	return DATASIM_ROAMGUARD_APPLY;
+}
