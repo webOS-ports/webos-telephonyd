@@ -118,18 +118,32 @@ struct slot_ref {
 
 struct power_set_data {
 	struct slot_ref slot;
+	/* the path of the modem the request went to: the slot may have
+	 * another by the time it answers. A copy, as the manager frees its
+	 * modems whatever references are left. */
+	gchar *modem_path;
 	telephony_result_cb cb;
 	void *data;
 };
 
-/* Clear the in-progress marker on whichever slot the request was for; the
- * slot may be gone or reused by the time the modem answers. */
+/* Whether the slot still has the modem the request went to */
+static bool power_set_same_modem(const struct ofono_sim_data *od, const struct power_set_data *psd)
+{
+	return od && od->modem && g_strcmp0(ofono_modem_get_path(od->modem), psd->modem_path) == 0;
+}
+
+/* Clear the in-progress marker of the slot the request was for, if the slot
+ * still has the modem it went to. A slot that got another modem meanwhile
+ * started afresh (sim_data_detach), and its marker is the new modem's. */
 static void power_set_finished(struct power_set_data *psd)
 {
 	struct ofono_sim_data *od = get_sim_data(psd->slot.service, psd->slot.sim_id);
 
-	if (od)
+	if (power_set_same_modem(od, psd))
 		od->power_set_pending = false;
+
+	g_free(psd->modem_path);
+	psd->modem_path = NULL;
 }
 
 static void set_online_cb(struct ofono_error *error, gpointer user_data)
@@ -165,7 +179,7 @@ static void set_powered_cb(struct ofono_error *error, gpointer user_data)
 	}
 
 	od = get_sim_data(psd->slot.service, psd->slot.sim_id);
-	if (od && od->power_target) {
+	if (power_set_same_modem(od, psd) && od->power_target) {
 		ofono_modem_set_online(od->modem, od->power_target, set_online_cb, psd);
 		return;
 	}
@@ -202,6 +216,7 @@ void ofono_power_set(struct telephony_service *service, int sim_id, bool power, 
 	psd = g_new0(struct power_set_data, 1);
 	psd->slot.service = service;
 	psd->slot.sim_id = sim_id;
+	psd->modem_path = g_strdup(ofono_modem_get_path(od->modem));
 	psd->cb = cb;
 	psd->data = data;
 
@@ -2144,6 +2159,11 @@ static void free_used_instances(struct ofono_sim_data *od)
 static void sim_data_detach(struct ofono_sim_data *od)
 {
 	free_used_instances(od);
+
+	/* A request to the old modem may still be under way; the slot's next
+	 * modem must not be refused as "already in progress" because of it
+	 * (power_set_finished leaves a slot that changed modems alone) */
+	od->power_set_pending = false;
 
 	if (od->cell_notify_timeout) {
 		g_source_remove(od->cell_notify_timeout);

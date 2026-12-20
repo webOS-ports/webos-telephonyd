@@ -94,6 +94,9 @@ struct fake_ofono {
 	GHashTable *netreg_props[N_MODEMS];
 	/* the phonebook's last write: "method index name number" */
 	gchar *last_write;
+	/* SetProperty("Online") is held unanswered while hold_online is set */
+	gboolean hold_online;
+	GPtrArray *held;		/* GDBusMethodInvocation */
 };
 
 static struct fake_ofono fake;
@@ -192,6 +195,21 @@ static GVariant *modem_properties(int n)
 	return g_variant_builder_end(&b);
 }
 
+/* Answers SetProperty on modem n, as ofono does once the modem has done it */
+static void set_property_answer(GDBusMethodInvocation *invocation, const gchar *path, int n)
+{
+	const gchar *name = NULL;
+	GVariant *value = NULL;
+
+	g_variant_get(g_dbus_method_invocation_get_parameters(invocation), "(&sv)", &name, &value);
+	if (g_str_equal(name, "Online"))
+		fake.online[n] = g_variant_get_boolean(value);
+	g_dbus_connection_emit_signal(fake.conn, NULL, path, "org.ofono.Modem", "PropertyChanged",
+		g_variant_new("(sv)", name, value), NULL);
+	g_variant_unref(value);
+	g_dbus_method_invocation_return_value(invocation, NULL);
+}
+
 static void fake_method_call(GDBusConnection *conn, const gchar *sender, const gchar *path,
                              const gchar *iface, const gchar *method, GVariant *params,
                              GDBusMethodInvocation *invocation, gpointer user_data)
@@ -231,16 +249,13 @@ static void fake_method_call(GDBusConnection *conn, const gchar *sender, const g
 	}
 	else if (g_str_equal(method, "SetProperty")) {
 		const gchar *name = NULL;
-		GVariant *value = NULL;
 
 		g_assert_true(n >= 0);
-		g_variant_get(params, "(&sv)", &name, &value);
-		if (g_str_equal(name, "Online"))
-			fake.online[n] = g_variant_get_boolean(value);
-		g_dbus_connection_emit_signal(fake.conn, NULL, path, "org.ofono.Modem", "PropertyChanged",
-			g_variant_new("(sv)", name, value), NULL);
-		g_variant_unref(value);
-		g_dbus_method_invocation_return_value(invocation, NULL);
+		g_variant_get(params, "(&sv)", &name, NULL);
+		if (fake.hold_online && g_str_equal(name, "Online"))
+			g_ptr_array_add(fake.held, invocation);	/* answered later */
+		else
+			set_property_answer(invocation, path, n);
 	}
 	else {
 		g_dbus_method_invocation_return_dbus_error(invocation, "org.freedesktop.DBus.Error.UnknownMethod", method);
@@ -345,6 +360,41 @@ static void fake_netreg_set(int n, const gchar *name, GVariant *value)
 	change->name = g_strdup(name);
 	change->value = g_variant_ref_sink(value);
 	g_main_context_invoke(fake.context, netreg_changed_idle, change);
+}
+
+/* How many SetProperty("Online") calls are held */
+static guint fake_held(void)
+{
+	guint held;
+
+	g_mutex_lock(&fake.lock);
+	held = fake.held->len;
+	g_mutex_unlock(&fake.lock);
+	return held;
+}
+
+static gboolean release_idle(gpointer data)
+{
+	guint i;
+
+	g_mutex_lock(&fake.lock);
+	fake.hold_online = FALSE;
+	for (i = 0; i < fake.held->len; i++) {
+		GDBusMethodInvocation *invocation = g_ptr_array_index(fake.held, i);
+		const gchar *path = g_dbus_method_invocation_get_object_path(invocation);
+
+		/* the answer takes the invocation */
+		set_property_answer(invocation, path, modem_index(path));
+	}
+	g_ptr_array_set_size(fake.held, 0);
+	g_mutex_unlock(&fake.lock);
+	return G_SOURCE_REMOVE;
+}
+
+/* The modems answer the SetProperty("Online") calls they held, in order */
+static void fake_release_online(void)
+{
+	g_main_context_invoke(fake.context, release_idle, NULL);
 }
 
 static gboolean fake_online(int n)
@@ -520,6 +570,39 @@ static void test_late_lower_modem(void)
 	/* and /ril_1, now SIM 1, set up again */
 	g_assert_cmpint(find_event(&service, first + 1, 2), >, first);
 	g_assert_true(fake_online(1));
+
+	ofono_telephony_driver.remove(&service);
+	spin(50);
+}
+
+/*
+ * The tegu boots of 2026-12-20 12:27 and 12:34: as above, but /ril_0 turns
+ * up while /ril_1's SetProperty("Online") as SIM 0 is still unanswered. The
+ * slot's in-progress marker stayed with the slot, so /ril_0's own request
+ * was refused as already in progress, and /ril_0 stayed offline.
+ */
+static void test_late_lower_modem_in_flight(void)
+{
+	struct telephony_service service;
+
+	memset(&service, 0, sizeof(service));
+	g_mutex_lock(&fake.lock);
+	fake.listed[0] = FALSE;
+	fake.listed[1] = TRUE;
+	fake.online[0] = FALSE;
+	fake.online[1] = FALSE;
+	fake.hold_online = TRUE;
+	g_mutex_unlock(&fake.lock);
+
+	g_assert_cmpint(ofono_telephony_driver.probe(&service), ==, 0);
+	RUN_UNTIL(fake_held() == 1);
+	g_assert_cmpint(service.sim_count, ==, 1);
+
+	fake_add_modem(0);
+	RUN_UNTIL(service.sim_count == 2);
+	spin(100);
+	fake_release_online();
+	RUN_UNTIL(fake_online(0) && fake_online(1));
 
 	ofono_telephony_driver.remove(&service);
 	spin(50);
@@ -876,6 +959,7 @@ int main(int argc, char **argv)
 	fake.context = g_main_context_new();
 	fake.loop = g_main_loop_new(fake.context, FALSE);
 	fake.objects = g_array_new(FALSE, FALSE, sizeof(guint));
+	fake.held = g_ptr_array_new();
 	/* what the connection and the objects do runs on the fake's thread */
 	g_main_context_push_thread_default(fake.context);
 	fake.conn = g_dbus_connection_new_for_address_sync(g_test_dbus_get_bus_address(bus),
@@ -911,6 +995,7 @@ int main(int argc, char **argv)
 	fake.thread = g_thread_new("fake-ofono", fake_thread, NULL);
 
 	g_test_add_func("/ofonoslots/late-lower-modem", test_late_lower_modem);
+	g_test_add_func("/ofonoslots/late-lower-modem-in-flight", test_late_lower_modem_in_flight);
 	g_test_add_func("/ofonoslots/both-from-start", test_both_from_start);
 	g_test_add_func("/ofonoslots/simbook", test_simbook);
 	g_test_add_func("/ofonoslots/serving-cell", test_serving_cell);
@@ -922,6 +1007,7 @@ int main(int argc, char **argv)
 	for (i = 0; i < fake.objects->len; i++)
 		g_dbus_connection_unregister_object(fake.conn, g_array_index(fake.objects, guint, i));
 	g_array_free(fake.objects, TRUE);
+	g_ptr_array_free(fake.held, TRUE);
 	g_free(fake.last_write);
 	for (i = 0; i < N_MODEMS; i++)
 		g_hash_table_destroy(fake.netreg_props[i]);
