@@ -80,15 +80,25 @@ void LSErrorPrint(LSError *lserror, FILE *out)
 {
 }
 
+/* The handles registered and not unregistered yet: a reply through any
+ * other one is a use after free in the real luna-service2 */
+static GHashTable *live_handles;
+
 bool LSRegister(const char *name, LSHandle **sh, LSError *lserror)
 {
 	*sh = g_new0(LSHandle, 1);
 	(*sh)->name = g_strdup(name);
+	if (!live_handles)
+		live_handles = g_hash_table_new(g_direct_hash, g_direct_equal);
+	g_hash_table_add(live_handles, *sh);
 	return true;
 }
 
 bool LSUnregister(LSHandle *sh, LSError *lserror)
 {
+	gboolean was_live = g_hash_table_remove(live_handles, sh);
+
+	g_assert_true(was_live);
 	g_free(sh->name);
 	g_free(sh);
 	return true;
@@ -167,6 +177,9 @@ bool LSSubscriptionProcess(LSHandle *sh, LSMessage *message, bool *subscribed, L
 bool LSSubscriptionReply(LSHandle *sh, const char *key, const char *payload, LSError *lserror)
 {
 	GPtrArray *list;
+	gboolean live = live_handles && g_hash_table_contains(live_handles, sh);
+
+	g_assert_true(live);
 
 	/* both bus names get the same; keep one */
 	if (!g_str_equal(sh->name, "com.palm.telephony"))
@@ -309,8 +322,17 @@ static int driver_probe(struct telephony_service *service)
 	return 0;
 }
 
+/* The ofono driver's teardown tells subscribers what goes away with it (a
+ * SIM's phonebook, its registration); so does this one, when asked */
+static bool remove_notifies;
+static void status_noservice(struct telephony_network_status *s);
+
 static void driver_remove(struct telephony_service *service)
 {
+	if (remove_notifies) {
+		status_noservice(&sim_status[0]);
+		telephony_service_network_status_changed_notify(service, 0, &sim_status[0]);
+	}
 }
 
 static void driver_network_status_query(struct telephony_service *service, int sim_id,
@@ -492,6 +514,27 @@ static struct telephony_service* start(void)
 /* ------------------------------------------------------------------------
  * Tests
  * ------------------------------------------------------------------------ */
+
+/* telephonyd exits: the driver goes while the luna handles are still there,
+ * so what its teardown tells subscribers goes out through live handles (the
+ * ofono driver's phonebook teardown posted through freed ones and crashed
+ * webos-telephonyd on shutdown) */
+static void test_driver_notifies_on_free(void)
+{
+	struct telephony_service *service = start();
+	unsigned int before, left;
+
+	telephony_service_sim_count_changed_notify(service, 2);
+	before = post_count("/networkStatusQuery/0");
+
+	remove_notifies = true;
+	telephony_service_free(service);
+	remove_notifies = false;
+
+	g_assert_cmpuint(post_count("/networkStatusQuery/0"), ==, before + 1);
+	left = g_hash_table_size(live_handles);
+	g_assert_cmpuint(left, ==, 0);
+}
 
 /* telephonyd restarted: SIM 2 registers with IMS while SIM 1, which has no
  * service, is still taken as the voice SIM; then SIM 2 becomes it */
@@ -988,6 +1031,7 @@ int main(int argc, char **argv)
 	telephony_driver_register(&driver);
 
 	g_test_add_func("/telephonyservice-net/restart-race", test_restart_race);
+	g_test_add_func("/telephonyservice-net/driver-notifies-on-free", test_driver_notifies_on_free);
 	g_test_add_func("/telephonyservice-net/subscribed-before-slots", test_subscribed_before_slots);
 	g_test_add_func("/telephonyservice-net/only-on-change", test_only_on_change);
 	g_test_add_func("/telephonyservice-net/voice-sim-set", test_voice_sim_set);

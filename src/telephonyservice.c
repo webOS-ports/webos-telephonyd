@@ -1168,25 +1168,32 @@ void telephony_service_free(struct telephony_service *service)
 	 * and the driver are all still there. */
 	telephony_service_stk_shutdown(service);
 
+	/* The driver before the luna handles: its teardown tells subscribers
+	 * what goes away with it (the ofono driver's phonebooks post
+	 * simbookStatusQuery), and that needs the handles. The main loop has
+	 * stopped, so no request comes in for a driver that is gone. Removing
+	 * it after them posted through freed handles and crashed on shutdown. */
+	if (service->driver) {
+		service->driver->remove(service);
+		service->driver = NULL;
+	}
+
 	if (service->palmHandle != NULL &&
 		!LSUnregister(service->palmHandle, &error)) {
 		g_critical("Could not unregister palm service: %s", error.message);
 		LSErrorFree(&error);
 	}
+	service->palmHandle = NULL;
 
 	if (service->webosHandle != NULL &&
 		!LSUnregister(service->webosHandle, &error)) {
 		g_critical("Could not unregister webos service: %s", error.message);
 		LSErrorFree(&error);
 	}
+	service->webosHandle = NULL;
 
 	/* after the luna handles: no db8 reply can come for it any more */
 	telephony_service_mms_shutdown(service);
-
-	if (service->driver) {
-		service->driver->remove(service);
-		service->driver = NULL;
-	}
 
 	free_service_resources(service);
 
