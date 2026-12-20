@@ -104,6 +104,15 @@ run_test test_ofonoslots "$STUBS" "$TESTS_DIR/test_ofonoslots.c" \
 	"$TOP_DIR/src/stkcore.c" "$TOP_DIR/src/timeutils.c" "$TOP_DIR/src/netutils.c" "$TOP_DIR/src/datasimcore.c" \
 	"$BUILD_DIR/ofono-interface.c"
 
+# The stored settings against a fake luna-prefs (the test defines the LPApp*
+# calls itself, so only the header is needed).
+if $PC --exists luna-prefs 2>/dev/null; then
+	run_test test_telephonysettings "$($PC --cflags luna-prefs)" "$TESTS_DIR/test_telephonysettings.c" \
+		"$TOP_DIR/src/telephonysettings.c"
+else
+	echo "SKIP: test_telephonysettings (no luna-prefs)"
+fi
+
 if $PC --exists pbnjson_c 2>/dev/null; then
 	EXTRA_LIBS="$($PC --libs pbnjson_c)" \
 	run_test test_stkjson "$($PC --cflags pbnjson_c)" "$TESTS_DIR/test_stkjson.c" "$TOP_DIR/src/stkjson.c" \

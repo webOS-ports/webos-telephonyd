@@ -40,14 +40,23 @@ char* telephony_settings_load(enum telephony_settings_type type)
 
 	lperr = LPAppGetHandle(TELEPHONY_LUNA_PREFS_ID, &handle);
 	if (lperr) {
-		g_message("Failed to retrieve telephony settings handle");
+		g_warning("Failed to open the telephony settings: luna-prefs error %d", lperr);
 		return NULL;
 	}
 
 	lperr = LPAppCopyValue(handle, setting_keys[type], &setting_value);
 	LPAppFreeHandle(handle, false);
+
+	/* A setting is only written once it is changed, so on most devices
+	 * some were never stored; the caller falls back to its default. */
+	if (lperr == LP_ERR_NO_SUCH_KEY) {
+		g_debug("No stored %s, using the default", setting_keys[type]);
+		return NULL;
+	}
+
 	if (lperr) {
-		g_message("Failed in executing LPAppCopyValue for %s", setting_keys[type]);
+		g_warning("Failed to read %s from the telephony settings: luna-prefs error %d",
+				  setting_keys[type], lperr);
 		return NULL;
 	}
 
@@ -57,18 +66,31 @@ char* telephony_settings_load(enum telephony_settings_type type)
 bool telephony_settings_store(enum telephony_settings_type type, const char *data)
 {
 	LPErr lperr = LP_ERR_NONE;
+	LPErr commit_err;
 	LPAppHandle handle;
 
 	lperr = LPAppGetHandle(TELEPHONY_LUNA_PREFS_ID, &handle);
 	if (lperr) {
-		g_message("Failed to retrieve telephony settings handle");
+		g_warning("Failed to open the telephony settings: luna-prefs error %d", lperr);
 		return false;
 	}
 
 	lperr = LPAppSetValue(handle, setting_keys[type], data);
-	LPAppFreeHandle(handle, true);
+
+	/* LPAppSetValue only stages the value inside a transaction; it reaches
+	 * the database with the COMMIT done when the handle is freed, so a
+	 * failed commit means the setting was not stored. */
+	commit_err = LPAppFreeHandle(handle, lperr == LP_ERR_NONE);
+
 	if (lperr) {
-		g_message("Failed to execute LPAppSetValue for %s", setting_keys[type]);
+		g_warning("Failed to store %s in the telephony settings: luna-prefs error %d",
+				  setting_keys[type], lperr);
+		return false;
+	}
+
+	if (commit_err) {
+		g_warning("Failed to commit %s to the telephony settings: luna-prefs error %d",
+				  setting_keys[type], commit_err);
 		return false;
 	}
 

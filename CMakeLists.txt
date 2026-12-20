@@ -166,6 +166,12 @@ if(WITH_TESTS)
     target_link_libraries(test_datasimcore ${GLIB2_LDFLAGS})
     add_test(NAME datasimcore COMMAND test_datasimcore)
 
+    # The stored settings against a fake luna-prefs: a setting never stored
+    # is quiet, real errors are reported, a store counts once committed.
+    add_executable(test_telephonysettings tests/test_telephonysettings.c src/telephonysettings.c)
+    target_link_libraries(test_telephonysettings ${GLIB2_LDFLAGS})
+    add_test(NAME telephonysettings COMMAND test_telephonysettings)
+
     add_executable(test_ofonosimmanager tests/test_ofonosimmanager.c drivers/ofono/ofonosimmanager.c
                    drivers/ofono/ofonobase.c src/datasimcore.c ${GDBUS_IF_DIR}/ofono-interface.c)
     target_include_directories(test_ofonosimmanager PRIVATE drivers/ofono)
