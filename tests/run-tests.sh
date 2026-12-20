@@ -95,13 +95,13 @@ run_test test_ofonowan "$STUBS" "$TESTS_DIR/test_ofonowan.c" "$TOP_DIR/drivers/o
 	"$TOP_DIR/drivers/ofono/ofonomodem.c" "$TOP_DIR/drivers/ofono/ofonodatasim.c" \
 	"$TOP_DIR/drivers/ofono/ofonoconnectionmanager.c" "$TOP_DIR/drivers/ofono/ofonoconnectioncontext.c" \
 	"$TOP_DIR/drivers/ofono/ofononetworkregistration.c" "$TOP_DIR/drivers/ofono/ofononetworkoperator.c" \
-	"$TOP_DIR/drivers/ofono/ofonotechnology.c" \
+	"$TOP_DIR/drivers/ofono/ofonotechnology.c" "$TOP_DIR/src/datasimcore.c" \
 	"$BUILD_DIR/ofono-interface.c"
 # The telephony driver's SIM slots against a fake ofono: every driver file
 # but the plugin entry and the WAN driver, the service replaced in the test.
 run_test test_ofonoslots "$STUBS" "$TESTS_DIR/test_ofonoslots.c" \
 	$(ls "$TOP_DIR"/drivers/ofono/*.c | grep -vE '/(ofono|wan)\.c$') \
-	"$TOP_DIR/src/stkcore.c" "$TOP_DIR/src/timeutils.c" "$TOP_DIR/src/netutils.c" \
+	"$TOP_DIR/src/stkcore.c" "$TOP_DIR/src/timeutils.c" "$TOP_DIR/src/netutils.c" "$TOP_DIR/src/datasimcore.c" \
 	"$BUILD_DIR/ofono-interface.c"
 
 if $PC --exists pbnjson_c 2>/dev/null; then
